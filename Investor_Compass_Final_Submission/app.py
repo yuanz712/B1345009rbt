@@ -7,11 +7,11 @@ import plotly.express as px
 import plotly.graph_objects as go
 from engine import estimate,weights,simulate,verify,metrics
 ROOT=Path(__file__).parent
-st.set_page_config(page_title='Investor Compass 5.1',layout='wide')
+st.set_page_config(page_title='Investor Compass',layout='wide')
 q=json.loads((ROOT/'questions.json').read_text()); cfg=q['CONFIG']; qs=q['BG']+q['Q']
 @st.cache_data
 def load():return pd.read_csv(ROOT/'adjusted_close_prices.csv',index_col=0,parse_dates=True)
-p=load(); st.title('Investor Compass 5.1'); st.caption('人本智能理財研究平台｜歷史模擬，非實際下單')
+p=load(); st.title('Investor Compass'); st.caption('人本智能理財研究平台｜歷史模擬，非實際下單')
 st.markdown('''<style>[data-testid=stSidebar]{background:#eaf1f5} [data-testid=stMetric]{border:1px solid #a7bac5;border-radius:12px;padding:14px} h1,h2,h3{color:#176b70} .stButton button{border-radius:9px}</style>''',unsafe_allow_html=True)
 page=st.sidebar.radio('功能',['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練'])
 size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
