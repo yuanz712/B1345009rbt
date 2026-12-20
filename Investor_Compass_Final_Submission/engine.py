@@ -9,7 +9,7 @@ def weights(mu,cov,delta,cap=1):
  return r.x
 
 def estimate(p,confidence=.5):
- r=p.pct_change().dropna(); mu=r.mean().values*252; cov=r.cov().values*252+np.eye(p.shape[1])*1e-8; prior=2.5*cov@np.ones(len(mu))/len(mu); view=np.clip((p.iloc[-1]/p.iloc[-127]-1).values*2-.01,-.3,.3); post=prior if confidence==0 else prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*(1-confidence)/confidence,view-prior)
+ r=p.pct_change().dropna(); mu=r.mean().values*252; cov=r.cov().values*252+np.eye(p.shape[1])*1e-8; prior=2.5*cov@np.ones(len(mu))/len(mu); momentum=(p.iloc[-1]/p.iloc[-127]-1).values*2-.01; view=prior+0.15*np.tanh((momentum-prior)/0.30); post=prior if np.all(np.asarray(confidence)==0) else prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*((1-np.asarray(confidence))/np.maximum(np.asarray(confidence),1e-8)),view-prior)
  return mu,cov,prior,view,post
 
 def simulate(p,start,end,capital,fee,stock,delta,model='BL',frequency='Monthly',confidence=.5):
