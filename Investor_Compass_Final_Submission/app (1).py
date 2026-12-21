@@ -1,0 +1,131 @@
+import json
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import streamlit as st
+import plotly.express as px
+import plotly.graph_objects as go
+from engine import estimate,weights,simulate,verify,metrics
+ROOT=Path(__file__).parent
+st.set_page_config(page_title='Investor Compass',layout='wide')
+q=json.loads((ROOT/'questions.json').read_text()); cfg=q['CONFIG']; qs=q['BG']+q['Q']
+@st.cache_data
+def load():return pd.read_csv(ROOT/'adjusted_close_prices.csv',index_col=0,parse_dates=True)
+p=load()
+st.markdown("""<style>
+.stApp {background:#f5f8fa;color:#183344}
+[data-testid=stSidebar]{background:#e4eef1;border-right:1px solid #cbdde2}
+[data-testid=stMainBlockContainer], .block-container{max-width:1120px;padding-top:2.6rem}
+[data-testid=stMetric]{background:white;border:1px solid #d5e3e8;border-radius:14px;padding:18px;box-shadow:0 3px 12px #18334408}
+h1,h2,h3{color:#123e50!important}
+.stButton button,.stDownloadButton button{border-radius:10px;border-color:#a6c5ca}
+.stButton button[kind=primary]{background:#147d79;color:white;border-color:#147d79}
+[data-testid=stRadio] label{padding:4px 0}
+.ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
+.ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
+</style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
+PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練']
+def open_survey():
+ st.session_state.navigation='問卷與確認'
+ st.session_state.pop('profile',None)
+ st.session_state.pop('draft',None)
+ for k in list(st.session_state):
+  if k.startswith('survey_') or k.startswith('backtest_'):del st.session_state[k]
+page=st.sidebar.radio('功能',PAGES,key='navigation')
+size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
+if page=='首頁':
+ st.header('讓投資策略配合你的生活')
+ st.write('先了解風險意願與財務能力，再透過 MVO、Black-Litterman 和歷史回測比較策略。')
+ c1,c2,c3=st.columns(3); c1.metric('正式問卷','15 題'); c2.metric('策略比較','3 種'); c3.metric('歷史資料',str(p.index[-1].date()))
+ st.button('開始正式風險問卷',type='primary',on_click=open_survey)
+ st.subheader('一鍵體驗｜虛擬客戶')
+ demo=st.selectbox('選擇情境',['保守退休族','穩健上班族','積極長期投資人'])
+ demos={'保守退休族':(25,40,.25),'穩健上班族':(60,55,.55),'積極長期投資人':(85,80,.8)}
+ if st.button('載入示範輪廓',type='primary'):
+  br,cap,stock=demos[demo]; st.session_state.profile=dict(br=br,cap=cap,stock=stock,capital=100000,bias=[50]*4,demo=True)
+  st.success('已載入虛擬輪廓。請使用左側選單查看分析與回測。')
+ st.info('示範輪廓是人工設定的教學情境，不是問卷實際計分。正式評估請前往問卷與確認。')
+if page=='問卷與確認':
+ a=st.session_state.setdefault('draft',{})
+ groups=[('背景資料',qs[:6]),('風險意願',qs[6:13]),('行為金融',qs[13:17]),('財務能力',qs[17:])]
+ st.header('正式風險評估')
+ st.caption('6 項背景資料＋15 題正式評估。可自由切換階段，答案會保留。')
+ if st.session_state.get('profile',{}).get('demo'):st.info('目前為示範輪廓；完成並確認問卷後將自動替換。')
+ for section,items in groups:
+  with st.expander(section,expanded=True):
+   for item in items:
+    k=item['id']; label=item['q']; opts=item.get('opts'); prior=a.get(k)
+    if opts:a[k]=st.radio(label,range(len(opts)),format_func=lambda i,o=opts:o[i],index=prior,key='survey_'+k)
+    elif k=='b1':a[k]=st.number_input(label,18,100,int(prior or 30),key='survey_'+k)
+    elif k=='b5':a[k]=st.number_input(label,1,1000000000,int(prior or 100000),key='survey_'+k)
+    elif 'b5' in a:a[k]=st.slider(label,0,int(a['b5']),min(int(prior or 0),int(a['b5'])),key='survey_'+k+'_'+str(a['b5']))
+ n=sum(a.get(x['id']) is not None for x in qs); st.progress(n/len(qs),text=f'已完成 {n}/{len(qs)} 項')
+ if n<len(qs):st.info('請完成所有題目，頁面底部將出現確認按鈕。')
+ if n==len(qs):
+  a['q5']=min(a['q5'],a['b5'])
+  score=lambda k:100*a[k]/(len(next(x['opts'] for x in qs if x['id']==k))-1)
+  br=np.mean([score('q'+str(i)) for i in [1,2,3,4,6,7]]+[100*a['q5']/a['b5']]); inc=cfg['income'][a['b2']]; assets=cfg['assets'][a['b4']]; clip=lambda x:np.clip(x,0,100)
+  cap=np.mean([clip(cfg['disposable'][a['b3']]/inc*100),100-clip(a['b5']/assets*100),clip(100-cfg['debt'][a['b6']]*2),clip((np.log10(assets)-4.5)/3*100),clip((np.log10(inc)-4.2)/1.5*100)]+[score('q'+str(i)) for i in range(12,16)])
+  upper=[100000,300000,500000,1000000,3000000,5000000,10000000,float('inf')][a['b4']]; blocked=a['b5']>upper
+  if blocked:st.error('預計投入金額超過所選金融資產區間上限，請修正。')
+  if br-cap>=15 or (a['q3']==0 and br>60):
+   st.warning('風險意願與財務條件可能不一致。'); clarify=st.radio('這筆資金是否可延後使用？',['不確定','不可延後','可以延後']); limit=30 if clarify!='可以延後' else 100
+  else:limit=100
+  with st.expander('確認所有答案'):
+   for item in qs:
+    val=a[item['id']]; st.write(item['q'],item['opts'][val] if item.get('opts') else val)
+  if st.button('確認答案並產生輪廓',disabled=blocked,type='primary'):st.session_state.profile={'br':round(br),'cap':round(cap),'stock':float(min(br,cap,limit)/100),'capital':a['b5'],'bias':[float(100-score('q'+str(i))) for i in range(8,12)],'answers':dict(a)}; st.success('正式問卷已確認，已更新個人投資輪廓。')
+profile=st.session_state.get('profile',{'br':60,'cap':50,'stock':.5,'capital':100000,'bias':[50]*4})
+st.sidebar.metric('股票配置上限',f"{profile['stock']:.0%}"); st.sidebar.caption('目前使用示範輪廓' if profile.get('demo') or 'profile' not in st.session_state else '已確認輪廓')
+if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and not (page=='問卷與確認' and profile.get('demo')):
+ st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','從眾','過度自信','情緒交易']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json')
+if page=='財務健檢':
+ st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
+if page in ['市場展望','投資組合','BL 實驗室']:
+ mu,cov,prior,view,post=estimate(p.iloc[-757:]); st.caption(f'資料截至 {p.index[-1].date()}，不是即時行情')
+ if page=='市場展望':st.dataframe(pd.DataFrame({'年化歷史平均':mu,'年化波動':np.sqrt(np.diag(cov)),'動能情境':view},index=p.columns));st.line_chart(p/p.iloc[0]);st.caption('曲線以首日為1，方便比較歷史相對走勢，不代表未來表現。')
+ if page=='投資組合':
+  st.header('投資組合研究與個人配置')
+  rng=np.random.default_rng(42); w=rng.dirichlet(np.ones(len(mu)),10000); df=pd.DataFrame({'風險':np.sqrt(np.einsum('ij,jk,ik->i',w,cov,w)),'報酬':w@mu}); fig=px.scatter(df,x='風險',y='報酬',opacity=.25)
+  frontier=np.array([weights(mu,cov,d) for d in np.geomspace(.01,10000,80)]); fig.add_scatter(x=np.sqrt(np.einsum('ij,jk,ik->i',frontier,cov,frontier)),y=frontier@mu,name='近似效率前緣')
+  mvp=weights(np.zeros(len(mu)),cov,1); best=w[np.argmax((w@mu-.01)/df['風險'].values)]; d=10-8*min(profile['br'],profile['cap'])/100; personal=weights(mu,cov,d)*profile['stock']
+  for label,z,cash in [('MVP',mvp,0),('最高模擬 Sharpe',best,0),('個人 MVO（含現金）',personal,1-profile['stock'])]:
+   fig.add_scatter(x=[np.sqrt(z@cov@z)],y=[z@mu],mode='markers',marker=dict(size=13),name=label)
+  fig.update_layout(xaxis_tickformat='.0%',yaxis_tickformat='.0%',xaxis_title='年化波動率',yaxis_title='年化歷史平均報酬',legend=dict(orientation='h',y=-.24,x=0),margin=dict(b=125),height=620);st.plotly_chart(fig,use_container_width=True)
+  st.caption('股票散點不含現金；個人配置包含零報酬現金。最高 Sharpe 為隨機樣本近似值（參考無風險利率1%）。')
+  allocation=pd.Series([*personal,1-profile['stock']],index=[*p.columns,'現金']);st.plotly_chart(px.pie(names=allocation.index,values=allocation.values,hole=.5,title='個人 MVO 整體配置'));st.dataframe(pd.DataFrame({'MVP':mvp,'最高模擬 Sharpe':best,'個人股票權重':personal},index=p.columns).style.format('{:.2%}'));st.caption('現金不參與股票風險，股票比例依風險意願及財務能力限制。');st.write(f'本輪廓配置：股票 {profile["stock"]:.0%}、現金 {1-profile["stock"]:.0%}。歷史平均報酬不代表未來。')
+  st.subheader('相關係數');st.dataframe(p.iloc[-757:].pct_change().corr().style.format('{:.3f}'));st.subheader('年化共變異數');st.dataframe(pd.DataFrame(cov,index=p.columns,columns=p.columns).style.format('{:.4f}'))
+ if page=='BL 實驗室':
+  st.header('Black-Litterman 投資觀點')
+  c=st.slider('整體觀點信心',0.,.99,.5); individual=st.checkbox('設定個別股票信心'); confidence=np.array([st.slider(str(asset),0.,.99,c,key='conf_'+asset) for asset in p.columns]) if individual else c
+  mu,cov,prior,view,post=estimate(p.iloc[-757:],confidence);d=10-8*min(profile['br'],profile['cap'])/100; m=weights(mu,cov,d); b=weights(post,cov,d)
+  st.caption('動能觀點以均衡先驗為中心，透過 tanh 平滑限制偏離幅度為15個百分點，避免所有股票被硬截斷在相同上限。觀點是超額報酬情境，非預測保證。')
+  st.dataframe(pd.DataFrame({'歷史平均':mu,'先驗超額':prior,'動能觀點':view,'後驗超額':post,'MVO':m,'BL':b},index=p.columns).style.format('{:.2%}'))
+  alloc=pd.DataFrame({'MVO':[*m*profile['stock'],1-profile['stock']],'BL':[*b*profile['stock'],1-profile['stock']]},index=[*p.columns,'現金']);st.plotly_chart(px.bar(alloc.reset_index().melt(id_vars='index',var_name='策略',value_name='權重'),x='index',y='權重',color='策略',barmode='group',labels={'index':'資產'}).update_yaxes(tickformat='.0%'),use_container_width=True);st.dataframe(alloc.style.format('{:.2%}'));st.caption('兩種策略各自合計100%；並列比較，不將權重相加。');st.caption('上表為包含現金的總資產權重。此頁個別信心僅供靜態實驗；回測使用固定0.5信心。')
+if page in ['回測與交易','模擬客戶']:
+ start=st.date_input('起始',pd.Timestamp('2023-01-01'));end=st.date_input('結束',p.index[-1]);capital=st.number_input('本金',1,value=int(profile['capital']));fee=st.selectbox('單邊成本（bps）',[0,10,25],index=1)/10000;freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); benchmark=st.selectbox('基準',['等權重股票指數',*p.columns]); bench=(1+p.pct_change().fillna(0).mean(axis=1)).cumprod() if benchmark=='等權重股票指數' else p[benchmark]; profiles=[('保守',.25,8),('穩健',.5,6),('積極',.85,3)] if page=='模擬客戶' else [('個人',profile['stock'],10-8*min(profile['br'],profile['cap'])/100)]
+ if start>end: st.error('起始日不得晚於結束日'); st.stop()
+ if end>p.index[-1].date() or start<p.index[253].date(): st.error('請選擇資料可用期間：'+str(p.index[253].date())+' 至 '+str(p.index[-1].date())); st.stop()
+ if (end-start).days<7: st.error('請至少選擇一週期間。'); st.stop()
+ signature=(str(start),str(end),capital,fee,freq,benchmark,tuple(profiles))
+ st.caption(f'本次設定：本金 NT$ {capital:,}｜單邊成本 {fee:.2%}｜{freq}｜基準 {benchmark}')
+ for name,stock,d in profiles: st.write(f'{name}：股票 {stock:.0%}／現金 {1-stock:.0%}；風險厭惡係數 {d:.2f}')
+ if st.button('執行回測'):
+  curves={}; results=[]; downloads=[]
+  for name,stock,d in profiles:
+   for model in ['MVO','BL','Equal']:
+    v,t,g=simulate(p,start,end,capital,fee,stock,d,model,freq);key=name+' '+model;curves[key]=v.value;results.append({'策略':key,**metrics(v,capital,bench),'對帳最大誤差':verify(p,v,t,capital)});downloads.append((key,t.assign(side=np.where(t.units>0,'BUY','SELL'),quantity=t.units.abs(),gross_amount=t.units.abs()*t.price).to_csv(index=False),g.to_csv(index=False)))
+  st.session_state['backtest_'+page]=(curves,results,downloads,capital,signature)
+ if 'backtest_'+page in st.session_state:
+  saved=st.session_state['backtest_'+page]
+  if len(saved)!=5 or saved[4]!=signature:
+   st.warning('設定或投資人輪廓已變更，請重新執行回測。'); st.stop()
+  curves,results,downloads,capital,run_settings=saved
+  st.caption(f'結果期間：{run_settings[0]} 至 {run_settings[1]}｜本金 NT$ {capital:,}｜基準 {run_settings[5]}')
+  st.download_button('下載回測設定 JSON',json.dumps(run_settings,ensure_ascii=False),'backtest_settings.json')
+  st.caption('以下為上次執行結果；修改參數後請重新執行。')
+  for key,t,g in downloads:
+   st.download_button(key+' 交易 CSV',t,key+'_trades.csv');st.download_button(key+' 目標 CSV',g,key+'_targets.csv')
+  wealth=pd.DataFrame(curves); st.subheader('資產淨值'); st.plotly_chart(px.line(wealth,labels={'index':'日期','value':'資產淨值（元）','variable':'策略'}).update_yaxes(rangemode='normal'),use_container_width=True); st.subheader('歷史回撤'); st.plotly_chart(px.line(wealth/wealth.cummax().clip(lower=capital)-1,labels={'index':'日期','value':'回撤','variable':'策略'}).update_yaxes(tickformat='.1%'),use_container_width=True); result=pd.DataFrame(results); st.dataframe(result.style.format({**{k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']},**{k:'{:.3f}' for k in ['Sharpe','Beta','InformationRatio']},'對帳最大誤差':'{:.8f}'})); st.write('本次累積報酬最高：'+str(result.loc[result.Return.idxmax(),'策略'])+'；歷史績效不代表未來。'); st.caption('CAGR：年化報酬；Vol：年化波動；Sharpe：每單位風險的超額報酬；Drawdown：最大回撤；Alpha、Beta：相對基準的超額績效與敏感度。'); import io; choice=st.selectbox('預覽交易紀錄',[x[0] for x in downloads]); st.dataframe(pd.read_csv(io.StringIO(next(x[1] for x in downloads if x[0]==choice))).assign(方向=lambda x:np.where(x.units>0,'買入','賣出')).tail(50));st.download_button('每日淨值',pd.DataFrame(curves).to_csv(),'wealth.csv');st.download_button('績效',pd.DataFrame(results).to_csv(index=False),'metrics.csv')
+if page=='行為教練':
+ shock=st.slider('股票假設跌幅',0,100,30);st.metric('情境損失',f"NT$ {profile['capital']*profile['stock']*shock/100:,.0f}");st.bar_chart(pd.Series(profile['bias'],index=['損失趨避','從眾','過度自信','情緒交易']));note=st.text_area('投資理由與重新評估條件');st.download_button('下載決策備忘錄',note,'journal.txt');st.caption('壓力測試是假設股票同步下跌、現金不變的情境，並非最大可能損失。')
