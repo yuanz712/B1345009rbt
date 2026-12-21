@@ -33,18 +33,37 @@ def open_survey():
   if k.startswith('survey_') or k.startswith('backtest_'):del st.session_state[k]
 page=st.sidebar.radio('功能',PAGES,key='navigation')
 size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
+DEMOS={
+ '安穩退休族':(25,40,.25,3000000,[85,20,15,45],'退休後重視資產保存，避免生活費受市場波動影響。'),
+ '穩健上班族':(60,55,.55,500000,[45,35,35,30],'收入穩定，長期累積財富。'),
+ '青年冒險家':(95,90,.90,150000,[20,35,70,55],'年輕且有長期資金，願意承受高波動。'),
+ 'FOMO 追高族':(95,35,.35,200000,[65,95,80,90],'害怕錯過行情，但財務緩衝有限。'),
+ '創業型投資人':(90,30,.30,800000,[30,25,85,60],'收入不穩定，需要保留營運資金。'),
+ '三年買房族':(65,20,.20,1500000,[75,40,35,50],'短期需要頭期款，不能承受太大損失。'),
+ '高資產膽小族':(20,95,.20,10000000,[95,15,15,65],'財務能力強，但對虧損非常敏感。'),
+ '財富自由挑戰者':(98,95,.95,5000000,[25,20,55,25],'資金充足，追求長期成長。'),
+ '極端冒險家':(100,100,1.,100000,[10,75,95,85],'全股票極端研究情境，不代表適合真實投資。')}
+def demo_picker():
+ st.subheader('人生投資情境實驗室')
+ name=st.selectbox('選擇虛擬客戶',list(DEMOS),key='demo_choice_'+page)
+ br,cap,stock,capital,bias,story=DEMOS[name]
+ st.write(story)
+ c1,c2,c3=st.columns(3);c1.metric('風險意願',br);c2.metric('財務能力',cap);c3.metric('股票配置上限',f'{stock:.0%}')
+ st.caption(f'示範本金 NT$ {capital:,} ｜ 股票同步下跌30%時，假設現金不變，損失 NT$ {capital*stock*.3:,.0f}')
+ if br-cap>=15:st.warning('風險意願高於財務能力：配置受到財務條件限制。')
+ if st.button('載入此客戶輪廓',type='primary',key='load_demo_'+page):
+  st.session_state.profile=dict(br=br,cap=cap,stock=stock,capital=capital,bias=bias,demo=True,demo_name=name)
+  st.session_state.pop('backtest_回測與交易',None)
+  st.success('已載入 '+name+'，可前往投資組合、回測與交易或行為教練。')
+ st.caption('人工設定的教學情境，非正式問卷計分或投資建議。')
 if page=='首頁':
  st.header('讓投資策略配合你的生活')
  st.write('先了解風險意願與財務能力，再透過 MVO、Black-Litterman 和歷史回測比較策略。')
  c1,c2,c3=st.columns(3); c1.metric('正式問卷','15 題'); c2.metric('策略比較','3 種'); c3.metric('歷史資料',str(p.index[-1].date()))
  st.button('開始正式風險問卷',type='primary',on_click=open_survey)
- st.subheader('一鍵體驗｜虛擬客戶')
- demo=st.selectbox('選擇情境',['保守退休族','穩健上班族','積極長期投資人'])
- demos={'保守退休族':(25,40,.25),'穩健上班族':(60,55,.55),'積極長期投資人':(85,80,.8)}
- if st.button('載入示範輪廓',type='primary'):
-  br,cap,stock=demos[demo]; st.session_state.profile=dict(br=br,cap=cap,stock=stock,capital=100000,bias=[50]*4,demo=True)
-  st.success('已載入虛擬輪廓。請使用左側選單查看分析與回測。')
- st.info('示範輪廓是人工設定的教學情境，不是問卷實際計分。正式評估請前往問卷與確認。')
+ demo_picker()
+if page=='模擬客戶':
+ demo_picker()
 if page=='問卷與確認':
  a=st.session_state.setdefault('draft',{})
  groups=[('背景資料',qs[:6]),('風險意願',qs[6:13]),('行為金融',qs[13:17]),('財務能力',qs[17:])]
@@ -76,6 +95,7 @@ if page=='問卷與確認':
     val=a[item['id']]; st.write(item['q'],item['opts'][val] if item.get('opts') else val)
   if st.button('確認答案並產生輪廓',disabled=blocked,type='primary'):st.session_state.profile={'br':round(br),'cap':round(cap),'stock':float(min(br,cap,limit)/100),'capital':a['b5'],'bias':[float(100-score('q'+str(i))) for i in range(8,12)],'answers':dict(a)}; st.success('正式問卷已確認，已更新個人投資輪廓。')
 profile=st.session_state.get('profile',{'br':60,'cap':50,'stock':.5,'capital':100000,'bias':[50]*4})
+if profile.get('demo_name'):st.sidebar.write('虛擬客戶：'+profile['demo_name'])
 st.sidebar.metric('股票配置上限',f"{profile['stock']:.0%}"); st.sidebar.caption('目前使用示範輪廓' if profile.get('demo') or 'profile' not in st.session_state else '已確認輪廓')
 if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and not (page=='問卷與確認' and profile.get('demo')):
  st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','從眾','過度自信','情緒交易']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json')
@@ -103,7 +123,8 @@ if page in ['市場展望','投資組合','BL 實驗室']:
   st.dataframe(pd.DataFrame({'歷史平均':mu,'先驗超額':prior,'動能觀點':view,'後驗超額':post,'MVO':m,'BL':b},index=p.columns).style.format('{:.2%}'))
   alloc=pd.DataFrame({'MVO':[*m*profile['stock'],1-profile['stock']],'BL':[*b*profile['stock'],1-profile['stock']]},index=[*p.columns,'現金']);st.plotly_chart(px.bar(alloc.reset_index().melt(id_vars='index',var_name='策略',value_name='權重'),x='index',y='權重',color='策略',barmode='group',labels={'index':'資產'}).update_yaxes(tickformat='.0%'),use_container_width=True);st.dataframe(alloc.style.format('{:.2%}'));st.caption('兩種策略各自合計100%；並列比較，不將權重相加。');st.caption('上表為包含現金的總資產權重。此頁個別信心僅供靜態實驗；回測使用固定0.5信心。')
 if page in ['回測與交易','模擬客戶']:
- start=st.date_input('起始',pd.Timestamp('2023-01-01'));end=st.date_input('結束',p.index[-1]);capital=st.number_input('本金',1,value=int(profile['capital']));fee=st.selectbox('單邊成本（bps）',[0,10,25],index=1)/10000;freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); benchmark=st.selectbox('基準',['等權重股票指數',*p.columns]); bench=(1+p.pct_change().fillna(0).mean(axis=1)).cumprod() if benchmark=='等權重股票指數' else p[benchmark]; profiles=[('保守',.25,8),('穩健',.5,6),('積極',.85,3)] if page=='模擬客戶' else [('個人',profile['stock'],10-8*min(profile['br'],profile['cap'])/100)]
+ start=st.date_input('起始',pd.Timestamp('2023-01-01'));end=st.date_input('結束',p.index[-1]);capital=st.number_input('本金',1,value=int(profile['capital']));fee=st.selectbox('單邊成本（bps）',[0,10,25],index=1)/10000;freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); benchmark=st.selectbox('基準',['等權重股票指數',*p.columns]); bench=(1+p.pct_change().fillna(0).mean(axis=1)).cumprod() if benchmark=='等權重股票指數' else p[benchmark]; profiles=[(name,DEMOS[name][2],10-8*min(DEMOS[name][:2])/100) for name in st.multiselect('比較客戶（相同本金）',list(DEMOS),default=['安穩退休族','FOMO 追高族','極端冒險家'],max_selections=4)] if page=='模擬客戶' else [('個人',profile['stock'],10-8*min(profile['br'],profile['cap'])/100)]
+ if not profiles: st.info('請至少選擇一位客戶。'); st.stop()
  if start>end: st.error('起始日不得晚於結束日'); st.stop()
  if end>p.index[-1].date() or start<p.index[253].date(): st.error('請選擇資料可用期間：'+str(p.index[253].date())+' 至 '+str(p.index[-1].date())); st.stop()
  if (end-start).days<7: st.error('請至少選擇一週期間。'); st.stop()
