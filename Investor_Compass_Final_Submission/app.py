@@ -11,14 +11,33 @@ st.set_page_config(page_title='Investor Compass',layout='wide')
 q=json.loads((ROOT/'questions.json').read_text()); cfg=q['CONFIG']; qs=q['BG']+q['Q']
 @st.cache_data
 def load():return pd.read_csv(ROOT/'adjusted_close_prices.csv',index_col=0,parse_dates=True)
-p=load(); st.title('Investor Compass'); st.caption('人本智能理財研究平台｜歷史模擬，非實際下單')
-st.markdown('''<style>[data-testid=stSidebar]{background:#eaf1f5} [data-testid=stMetric]{border:1px solid #a7bac5;border-radius:12px;padding:14px} h1,h2,h3{color:#176b70} .stButton button{border-radius:9px}</style>''',unsafe_allow_html=True)
-page=st.sidebar.radio('功能',['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練'])
+p=load()
+st.markdown("""<style>
+.stApp {background:#f5f8fa;color:#183344}
+[data-testid=stSidebar]{background:#e4eef1;border-right:1px solid #cbdde2}
+[data-testid=stMainBlockContainer], .block-container{max-width:1120px;padding-top:2.6rem}
+[data-testid=stMetric]{background:white;border:1px solid #d5e3e8;border-radius:14px;padding:18px;box-shadow:0 3px 12px #18334408}
+h1,h2,h3{color:#123e50!important}
+.stButton button,.stDownloadButton button{border-radius:10px;border-color:#a6c5ca}
+.stButton button[kind=primary]{background:#147d79;color:white;border-color:#147d79}
+[data-testid=stRadio] label{padding:4px 0}
+.ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
+.ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
+</style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
+PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練']
+def open_survey():
+ st.session_state.navigation='問卷與確認'
+ st.session_state.pop('profile',None)
+ st.session_state.pop('draft',None)
+ for k in list(st.session_state):
+  if k.startswith('survey_') or k.startswith('backtest_'):del st.session_state[k]
+page=st.sidebar.radio('功能',PAGES,key='navigation')
 size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
 if page=='首頁':
  st.header('讓投資策略配合你的生活')
  st.write('先了解風險意願與財務能力，再透過 MVO、Black-Litterman 和歷史回測比較策略。')
  c1,c2,c3=st.columns(3); c1.metric('正式問卷','15 題'); c2.metric('策略比較','3 種'); c3.metric('歷史資料',str(p.index[-1].date()))
+ st.button('開始正式風險問卷',type='primary',on_click=open_survey)
  st.subheader('一鍵體驗｜虛擬客戶')
  demo=st.selectbox('選擇情境',['保守退休族','穩健上班族','積極長期投資人'])
  demos={'保守退休族':(25,40,.25),'穩健上班族':(60,55,.55),'積極長期投資人':(85,80,.8)}
@@ -29,15 +48,19 @@ if page=='首頁':
 if page=='問卷與確認':
  a=st.session_state.setdefault('draft',{})
  groups=[('背景資料',qs[:6]),('風險意願',qs[6:13]),('行為金融',qs[13:17]),('財務能力',qs[17:])]
- section=st.radio('填答階段',[x[0] for x in groups],horizontal=True)
- for item in dict(groups)[section]:
-  k=item['id']; label=item['q']; opts=item.get('opts'); prior=a.get(k)
-  if opts:a[k]=st.radio(label,range(len(opts)),format_func=lambda i,o=opts:o[i],index=prior,key='v4_'+k)
-  elif k=='b1':a[k]=st.number_input(label,18,100,int(prior or 30),key='v4_'+k)
-  elif k=='b5':a[k]=st.number_input(label,1,1000000000,int(prior or 100000),key='v4_'+k)
-  elif 'b5' in a:a[k]=st.slider(label,0,int(a['b5']),min(int(prior or 0),int(a['b5'])),key='v4_'+k+'_'+str(a['b5']))
-  else:st.info('請先完成背景資料中的投資金額。')
+ st.header('正式風險評估')
+ st.caption('6 項背景資料＋15 題正式評估。可自由切換階段，答案會保留。')
+ if st.session_state.get('profile',{}).get('demo'):st.info('目前為示範輪廓；完成並確認問卷後將自動替換。')
+ for section,items in groups:
+  with st.expander(section,expanded=True):
+   for item in items:
+    k=item['id']; label=item['q']; opts=item.get('opts'); prior=a.get(k)
+    if opts:a[k]=st.radio(label,range(len(opts)),format_func=lambda i,o=opts:o[i],index=prior,key='survey_'+k)
+    elif k=='b1':a[k]=st.number_input(label,18,100,int(prior or 30),key='survey_'+k)
+    elif k=='b5':a[k]=st.number_input(label,1,1000000000,int(prior or 100000),key='survey_'+k)
+    elif 'b5' in a:a[k]=st.slider(label,0,int(a['b5']),min(int(prior or 0),int(a['b5'])),key='survey_'+k+'_'+str(a['b5']))
  n=sum(a.get(x['id']) is not None for x in qs); st.progress(n/len(qs),text=f'已完成 {n}/{len(qs)} 項')
+ if n<len(qs):st.info('請完成所有題目，頁面底部將出現確認按鈕。')
  if n==len(qs):
   a['q5']=min(a['q5'],a['b5'])
   score=lambda k:100*a[k]/(len(next(x['opts'] for x in qs if x['id']==k))-1)
@@ -51,10 +74,10 @@ if page=='問卷與確認':
   with st.expander('確認所有答案'):
    for item in qs:
     val=a[item['id']]; st.write(item['q'],item['opts'][val] if item.get('opts') else val)
-  if st.button('確認答案並產生輪廓',disabled=blocked,type='primary'):st.session_state.profile={'br':round(br),'cap':round(cap),'stock':float(min(br,cap,limit)/100),'capital':a['b5'],'bias':[float(100-score('q'+str(i))) for i in range(8,12)],'answers':dict(a)}
+  if st.button('確認答案並產生輪廓',disabled=blocked,type='primary'):st.session_state.profile={'br':round(br),'cap':round(cap),'stock':float(min(br,cap,limit)/100),'capital':a['b5'],'bias':[float(100-score('q'+str(i))) for i in range(8,12)],'answers':dict(a)}; st.success('正式問卷已確認，已更新個人投資輪廓。')
 profile=st.session_state.get('profile',{'br':60,'cap':50,'stock':.5,'capital':100000,'bias':[50]*4})
 st.sidebar.metric('股票配置上限',f"{profile['stock']:.0%}"); st.sidebar.caption('目前使用示範輪廓' if profile.get('demo') or 'profile' not in st.session_state else '已確認輪廓')
-if page in ['首頁','問卷與確認'] and 'profile' in st.session_state:
+if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and not (page=='問卷與確認' and profile.get('demo')):
  st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','從眾','過度自信','情緒交易']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json')
 if page=='財務健檢':
  st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
