@@ -56,7 +56,7 @@ h1,h2,h3{color:#123e50!important}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
 </style><div class="ic-brand"><h1>綠果｜Investor Compass</h1><p>歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
-PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','投資人情境分析','行為教練','進階策略研究','目標達成模擬','多資產投資偏好']
+PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','投資人情境分析','行為教練','進階策略研究','目標達成模擬','多資產投資偏好','互動投資儀表板']
 def open_survey():
  st.session_state.navigation='問卷與確認'
  st.session_state.pop('profile',None)
@@ -177,7 +177,7 @@ if page=='財務健檢':
  st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
 from integrated import render, ANALYSIS_PAGES, explain, profile_explain, performance_explain
 if page in ANALYSIS_PAGES:
- if page=='多資產投資偏好' or not st.sidebar.checkbox('原五股研究對照模式',value=False,key='legacy_mode'):
+ if page in ['多資產投資偏好','互動投資儀表板'] or not st.sidebar.checkbox('原五股研究對照模式',value=False,key='legacy_mode'):
   render(page,profile,DEMOS,PERSONA_RULES)
   st.stop()
 if page in ['市場展望','投資組合','BL 實驗室']:
