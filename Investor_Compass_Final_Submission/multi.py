@@ -2,6 +2,18 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize
 from engine import estimate
+from functools import lru_cache
+
+@lru_cache(maxsize=256)
+def _estimate_cached(shape, payload):
+ from sklearn.covariance import LedoitWolf
+ a=np.frombuffer(payload,dtype=np.float64).reshape(shape)
+ r=a[1:]/a[:-1]-1; n=shape[1]
+ mu=r.mean(axis=0)*252; cov=LedoitWolf().fit(r).covariance_*252+np.eye(n)*1e-8
+ prior=2.5*cov@np.ones(n)/n; momentum=(a[-1]/a[-127]-1)*2-.01
+ view=prior+.15*np.tanh((momentum-prior)/.30)
+ return mu,cov,prior,view,r.mean(axis=1)[-20:].std(ddof=1)*np.sqrt(252)
+
 SECTORS={
  '半導體':['2330.TW','2454.TW','NVDA','AMD'],
  '電子硬體':['2317.TW','2382.TW','AAPL','DELL'],
@@ -29,31 +41,32 @@ def prepare(raw,tickers=None):
 def download(tickers=None, long_history=False):
  import yfinance as yf
  tickers=list(tickers or TICKERS)
- raw=yf.download(tickers+['TWD=X'],start='2015-01-01',auto_adjust=True,progress=False,threads=True)['Close']
+ raw=yf.download(tickers+['TWD=X'],start='2015-01-01',auto_adjust=True,progress=False,threads=4,timeout=15)['Close']
  if long_history:
   tickers=[t for t in tickers if t in raw and not raw[t].dropna().empty and raw[t].first_valid_index() <= pd.Timestamp("2015-02-01")]
   if not tickers:raise ValueError("所選商品沒有2015年初歷史資料")
  return prepare(raw,tickers)
 def allocate(hist,stock,delta,model,goal,bias=None,adaptive=False,limit=.15,confidence=.5):
  names=list(hist.columns); n=len(names); eq=np.array([t in EQUITY for t in names]); bond=np.array([t in GROUPS['債券 ETF'] for t in names]); gold=np.array([t in GROUPS['黃金及商品 ETF'] for t in names]); conf=confidence if bias is None else confidence*(1-.5*max(bias[1:3])/100)
- from sklearn.covariance import LedoitWolf
- r=hist.pct_change().dropna().values; mu=r.mean(axis=0)*252; cov=LedoitWolf().fit(r).covariance_*252+np.eye(n)*1e-8
- prior=2.5*cov@np.ones(n)/n; momentum=(hist.iloc[-1]/hist.iloc[-127]-1).values*2-.01; view=prior+.15*np.tanh((momentum-prior)/.30)
- post=prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*(1-conf)/max(conf,1e-8),view-prior); recent=hist.pct_change().dropna().mean(axis=1).tail(20)
- if adaptive and recent.std()*np.sqrt(252)>.25:stock*=.65;delta/=.65
+ a=np.ascontiguousarray(hist.to_numpy(dtype=np.float64)); mu,cov,prior,view,vol=_estimate_cached(a.shape,a.tobytes())
+ post=prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*(1-conf)/max(conf,1e-8),view-prior)
+ if adaptive and vol>.25:stock*=.65;delta/=.65
  cap=.25 if bias is None else .25*(1-.5*bias[2]/100)
  upper=np.full(n,min(cap,limit)); upper[gold]=min(.15,cap,limit)
  if goal=='資產保值':stock=min(stock,.35);delta*=2
  if goal=='降低波動':delta*=2
  if goal=='穩定收益':delta*=1.5
  if goal=='資本成長':delta*=.8
- constraints=[{'type':'ineq','fun':lambda w:1-w.sum()},{'type':'ineq','fun':lambda w:stock-w[eq].sum()}]
+ constraints=[{'type':'ineq','fun':lambda w:1-w.sum(),'jac':lambda w:-np.ones(n)},{'type':'ineq','fun':lambda w:stock-w[eq].sum(),'jac':lambda w:-eq.astype(float)}]
  for sector,tickers in SECTORS.items():
-  mask=np.array([t in tickers for t in names]); constraints.append({'type':'ineq','fun':lambda w,mask=mask:.30-w[mask].sum()})
+  mask=np.array([t in tickers for t in names])
+  if mask.any():constraints.append({'type':'ineq','fun':lambda w,mask=mask:.30-w[mask].sum(),'jac':lambda w,mask=mask:-mask.astype(float)})
  expected=post if model=='BL' else mu
- if model=='Equal':objective=lambda w:np.sum((w-np.ones(n)/n)**2)
- else:objective=lambda w:delta/2*w@cov@w-expected@w
- r=minimize(objective,np.zeros(n),bounds=list(zip(np.zeros(n),upper)),constraints=constraints,method='SLSQP',options={'ftol':1e-10,'maxiter':300})
+ if model=='Equal':
+  objective=lambda w:np.sum((w-np.ones(n)/n)**2); jac=lambda w:2*(w-1/n)
+ else:
+  objective=lambda w:delta/2*w@cov@w-expected@w; jac=lambda w:delta*cov@w-expected
+ r=minimize(objective,np.zeros(n),jac=jac,bounds=list(zip(np.zeros(n),upper)),constraints=constraints,method='SLSQP',options={'ftol':1e-10,'maxiter':300})
  if not r.success:raise ValueError(r.message)
  return np.maximum(r.x,0)
 def backtest(p,start,capital,stock,delta,model,goal,bias=None,adaptive=False,limit=.15,confidence=.5,end=None,freq="Monthly",emotion=False,fee_override=None):
