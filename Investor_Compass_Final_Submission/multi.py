@@ -31,8 +31,8 @@ def download(tickers=None):
  tickers=list(tickers or TICKERS)
  raw=yf.download(tickers+['TWD=X'],start='2020-01-01',end='2026-01-01',auto_adjust=True,progress=False,threads=True)['Close']
  return prepare(raw,tickers)
-def allocate(hist,stock,delta,model,goal,bias=None,adaptive=False,limit=.15):
- names=list(hist.columns); n=len(names); eq=np.array([t in EQUITY for t in names]); bond=np.array([t in GROUPS['債券 ETF'] for t in names]); gold=np.array([t in GROUPS['黃金及商品 ETF'] for t in names]); conf=.5 if bias is None else .5*(1-.5*max(bias[1:3])/100)
+def allocate(hist,stock,delta,model,goal,bias=None,adaptive=False,limit=.15,confidence=.5):
+ names=list(hist.columns); n=len(names); eq=np.array([t in EQUITY for t in names]); bond=np.array([t in GROUPS['債券 ETF'] for t in names]); gold=np.array([t in GROUPS['黃金及商品 ETF'] for t in names]); conf=confidence if bias is None else confidence*(1-.5*max(bias[1:3])/100)
  from sklearn.covariance import LedoitWolf
  r=hist.pct_change().dropna().values; mu=r.mean(axis=0)*252; cov=LedoitWolf().fit(r).covariance_*252+np.eye(n)*1e-8
  prior=2.5*cov@np.ones(n)/n; momentum=(hist.iloc[-1]/hist.iloc[-127]-1).values*2-.01; view=prior+.15*np.tanh((momentum-prior)/.30)
@@ -53,15 +53,19 @@ def allocate(hist,stock,delta,model,goal,bias=None,adaptive=False,limit=.15):
  r=minimize(objective,np.zeros(n),bounds=list(zip(np.zeros(n),upper)),constraints=constraints,method='SLSQP',options={'ftol':1e-10,'maxiter':300})
  if not r.success:raise ValueError(r.message)
  return np.maximum(r.x,0)
-def backtest(p,start,capital,stock,delta,model,goal,bias=None,adaptive=False,limit=.15):
+def backtest(p,start,capital,stock,delta,model,goal,bias=None,adaptive=False,limit=.15,confidence=.5,end=None,freq="Monthly",emotion=False,fee_override=None):
  cash=float(capital); units=np.zeros(p.shape[1]); rows=[]; trades=[]; targets=[]; last=None
  fees=np.array([.001425 if t.endswith('.TW') else .001 for t in p.columns]); sell=fees+np.array([.003 if t in GROUPS['台灣個股'] else .001 if t in GROUPS['台灣 ETF'] else 0 for t in p.columns])
+ if fee_override is not None: fees=np.full(p.shape[1],fee_override); sell=fees.copy()
+ last_emotion=None
  for i in range(253,len(p)):
   d=p.index[i]; price=p.iloc[i].values
   if d<pd.Timestamp(start):continue
-  key=(d.year,d.month)
-  if key!=last:
-   w=allocate(p.iloc[max(0,i-757):i],stock,delta,model,goal,bias,adaptive,limit); value=cash+units@price; lo,hi=0,value
+  if end is not None and d>pd.Timestamp(end):break
+  key=(d.year,d.month) if freq=="Monthly" else (d.year,(d.month-1)//3) if freq=="Quarterly" else 0
+  panic=emotion and (p.iloc[i-1]/p.iloc[i-21]-1).mean()<-.08
+  if key!=last or panic!=last_emotion:
+   w=allocate(p.iloc[max(0,i-757):i],stock*(.25 if panic else 1),delta,model,goal,bias,adaptive,limit,confidence); last_emotion=panic; value=cash+units@price; lo,hi=0,value
    for _ in range(50):
     mid=(lo+hi)/2; diff=mid*w-units*price; cost=np.maximum(diff,0)@fees+np.maximum(-diff,0)@sell
     if mid+cost>value:hi=mid

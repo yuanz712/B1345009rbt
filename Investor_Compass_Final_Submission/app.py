@@ -156,6 +156,11 @@ if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and no
  st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json')
 if page=='財務健檢':
  st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
+from integrated import render, ANALYSIS_PAGES
+if page in ANALYSIS_PAGES:
+ if page=='多資產投資偏好' or not st.sidebar.checkbox('原五股研究對照模式',value=False,key='legacy_mode'):
+  render(page,profile,DEMOS,PERSONA_RULES)
+  st.stop()
 if page in ['市場展望','投資組合','BL 實驗室']:
  mu,cov,prior,view,post=estimate(p.iloc[-757:]); st.caption(f'資料截至 {p.index[-1].date()}，不是即時行情')
  if page=='市場展望':st.dataframe(pd.DataFrame({'年化歷史平均':mu,'年化波動':np.sqrt(np.diag(cov)),'動能情境':view},index=p.columns));st.line_chart(p/p.iloc[0]);st.caption('曲線以首日為1，方便比較歷史相對走勢，不代表未來表現。')
