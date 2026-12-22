@@ -195,7 +195,6 @@ def render(page,profile,demos,rules):
   if page in ['回測與交易','進階策略研究','投資人情境分析'] and key not in st.session_state:st.info('按下執行回測後，將顯示資產淨值、歷史回撤、績效及再平衡權重。')
  st.caption('研究用途：共同收盤日近似、調整價模擬單位、未計換匯價差及海外稅負；固定候選池存在存活者偏誤。')
 
-@st.fragment
 def dashboard(p,profile,settings):
  st.subheader('即時配置與風險情境')
  st.caption('滑桿即時更新；此頁是情境試算，不執行歷史最佳化，不改寫正式問卷。')

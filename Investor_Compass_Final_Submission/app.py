@@ -188,8 +188,20 @@ if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and no
  st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json'); from integrated import profile_explain; profile_explain(profile)
 if page=='財務健檢':
  st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
+if page=='互動投資儀表板':
+ from integrated import dashboard
+ settings=st.session_state.get('asset_settings',{})
+ prices=st.session_state.get('asset_prices')
+ if st.session_state.get('history_request')!=tuple(settings.get('tickers',[])): prices=None
+ try:
+  dashboard(prices,profile,settings)
+ except Exception as exc:
+  st.error('儀表板執行失敗，請提供下方錯誤資訊。')
+  st.exception(exc)
+else:
+ pass
 from integrated import render, ANALYSIS_PAGES, explain, profile_explain, performance_explain
-if page in ANALYSIS_PAGES:
+if page in ANALYSIS_PAGES and page!='互動投資儀表板':
  if page in ['多資產投資偏好','互動投資儀表板'] or not st.sidebar.checkbox('原五股研究對照模式',value=False,key='legacy_mode'):
   render(page,profile,DEMOS,PERSONA_RULES)
   st.stop()
