@@ -26,10 +26,13 @@ def prepare(raw,tickers=None):
  for t in tickers:
   if not t.endswith('.TW'):p[t]*=p['TWD=X']
  return p[tickers]
-def download(tickers=None):
+def download(tickers=None, long_history=False):
  import yfinance as yf
  tickers=list(tickers or TICKERS)
- raw=yf.download(tickers+['TWD=X'],start='2020-01-01',end='2026-01-01',auto_adjust=True,progress=False,threads=True)['Close']
+ raw=yf.download(tickers+['TWD=X'],start='2015-01-01',auto_adjust=True,progress=False,threads=True)['Close']
+ if long_history:
+  tickers=[t for t in tickers if t in raw and not raw[t].dropna().empty and raw[t].first_valid_index() <= pd.Timestamp("2015-02-01")]
+  if not tickers:raise ValueError("所選商品沒有2015年初歷史資料")
  return prepare(raw,tickers)
 def allocate(hist,stock,delta,model,goal,bias=None,adaptive=False,limit=.15,confidence=.5):
  names=list(hist.columns); n=len(names); eq=np.array([t in EQUITY for t in names]); bond=np.array([t in GROUPS['債券 ETF'] for t in names]); gold=np.array([t in GROUPS['黃金及商品 ETF'] for t in names]); conf=confidence if bias is None else confidence*(1-.5*max(bias[1:3])/100)

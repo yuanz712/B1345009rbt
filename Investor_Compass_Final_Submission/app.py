@@ -5,9 +5,27 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
+
+def historical_chart(fig, dates):
+    dates=pd.DatetimeIndex(pd.to_datetime(dates))
+    if len(dates)==0:return fig
+    lo,hi=dates.min(),dates.max()
+    for start,end,label,color in [('2015-06-01','2016-02-29','全球市場震盪','#A38AB9'),('2018-03-01','2019-12-31','貿易摩擦觀察期','#D8AD55'),('2020-03-11','2020-06-30','疫情初期市場震盪','#D99A42'),('2020-07-01','2021-12-31','疫情期間','#7895BD'),('2022-01-01','2023-05-05','疫情後期／升息交疊','#147D79'),('2023-05-06','2024-12-31','AI發展觀察期','#7895BD')]:
+        a,b=max(lo,pd.Timestamp(start)),min(hi,pd.Timestamp(end))
+        if a<b:
+            fig.add_vrect(x0=a.to_pydatetime(),x1=b.to_pydatetime(),fillcolor=color,opacity=.12,line_width=0,layer='below',annotation_text=label,annotation_position='top left')
+    fig.update_xaxes(title='日期',type='date')
+    return fig
+
+def history_line(data,title='',percent=False,area=False):
+    fig=(px.area if area else px.line)(data,title=title,labels={'index':'日期','variable':'系列','value':'數值'})
+    if percent:fig.update_yaxes(tickformat='.0%')
+    st.plotly_chart(historical_chart(fig,data.index),use_container_width=True)
+    st.caption('背景色為重大市場事件觀察區間（研究分段），不代表報酬變化由單一事件造成；僅標示資料涵蓋期間。')
+
 from engine import estimate,weights,simulate,verify,metrics
 ROOT=Path(__file__).parent
-st.set_page_config(page_title='Investor Compass',layout='wide')
+st.set_page_config(page_title='小綠｜Investor Compass',layout='wide')
 q=json.loads((ROOT/'questions.json').read_text()); cfg=q['CONFIG']; qs=q['BG']+q['Q']
 @st.cache_data
 def load():return pd.read_csv(ROOT/'adjusted_close_prices.csv',index_col=0,parse_dates=True)
@@ -37,7 +55,7 @@ h1,h2,h3{color:#123e50!important}
 @media(max-width:850px){.ic-brand{padding:20px}.ic-brand h1{font-size:1.65rem}[data-testid=stMetric]{padding:12px}}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
-</style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
+</style><div class="ic-brand"><h1>小綠｜Investor Compass</h1><p>個人化智能理財助手 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
 PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','投資人情境分析','行為教練','進階策略研究','目標達成模擬','多資產投資偏好']
 def open_survey():
  st.session_state.navigation='問卷與確認'
@@ -163,7 +181,7 @@ if page in ANALYSIS_PAGES:
   st.stop()
 if page in ['市場展望','投資組合','BL 實驗室']:
  mu,cov,prior,view,post=estimate(p.iloc[-757:]); st.caption(f'資料截至 {p.index[-1].date()}，不是即時行情')
- if page=='市場展望':st.dataframe(pd.DataFrame({'年化歷史平均':mu,'年化波動':np.sqrt(np.diag(cov)),'動能情境':view},index=p.columns));st.line_chart(p/p.iloc[0]);st.caption('曲線以首日為1，方便比較歷史相對走勢，不代表未來表現。')
+ if page=='市場展望':st.dataframe(pd.DataFrame({'年化歷史平均':mu,'年化波動':np.sqrt(np.diag(cov)),'動能情境':view},index=p.columns));history_line(p/p.iloc[0],"歷史相對走勢");st.caption('曲線以首日為1，方便比較歷史相對走勢，不代表未來表現。')
  if page=='投資組合':
   st.header('投資組合研究與個人配置')
   rng=np.random.default_rng(42); w=rng.dirichlet(np.ones(len(mu)),10000); df=pd.DataFrame({'風險':np.sqrt(np.einsum('ij,jk,ik->i',w,cov,w)),'報酬':w@mu}); fig=px.scatter(df,x='風險',y='報酬',opacity=.25)
@@ -207,7 +225,7 @@ if page in ['回測與交易','投資人情境分析']:
   st.caption('以下為上次執行結果；修改參數後請重新執行。')
   for key,t,g in downloads:
    st.download_button(key+' 交易 CSV',t,key+'_trades.csv');st.download_button(key+' 目標 CSV',g,key+'_targets.csv')
-  wealth=pd.DataFrame(curves); st.subheader('資產淨值'); st.plotly_chart(px.line(wealth,labels={'index':'日期','value':'資產淨值（元）','variable':'策略'}).update_yaxes(rangemode='normal'),use_container_width=True); st.subheader('歷史回撤'); st.plotly_chart(px.line(wealth/wealth.cummax().clip(lower=capital)-1,labels={'index':'日期','value':'回撤','variable':'策略'}).update_yaxes(tickformat='.1%'),use_container_width=True); result=pd.DataFrame(results); st.dataframe(result.style.format({**{k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']},**{k:'{:.3f}' for k in ['Sharpe','Beta','InformationRatio']},'對帳最大誤差':'{:.8f}'})); st.write('本次累積報酬最高：'+str(result.loc[result.Return.idxmax(),'策略'])+'；歷史績效不代表未來。'); st.caption('CAGR：年化報酬；Vol：年化波動；Sharpe：每單位風險的超額報酬；Drawdown：最大回撤；Alpha、Beta：相對基準的超額績效與敏感度。'); import io; choice=st.selectbox('預覽交易紀錄',[x[0] for x in downloads]); st.dataframe(pd.read_csv(io.StringIO(next(x[1] for x in downloads if x[0]==choice))).assign(方向=lambda x:np.where(x.units>0,'買入','賣出')).tail(50));st.download_button('每日淨值',pd.DataFrame(curves).to_csv(),'wealth.csv');st.download_button('績效',pd.DataFrame(results).to_csv(index=False),'metrics.csv')
+  wealth=pd.DataFrame(curves); st.subheader('資產淨值'); history_line(wealth,'資產淨值（元）'); st.subheader('歷史回撤'); history_line(wealth/wealth.cummax().clip(lower=capital)-1,'歷史回撤',percent=True); result=pd.DataFrame(results); st.dataframe(result.style.format({**{k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']},**{k:'{:.3f}' for k in ['Sharpe','Beta','InformationRatio']},'對帳最大誤差':'{:.8f}'})); st.write('本次累積報酬最高：'+str(result.loc[result.Return.idxmax(),'策略'])+'；歷史績效不代表未來。'); st.caption('CAGR：年化報酬；Vol：年化波動；Sharpe：每單位風險的超額報酬；Drawdown：最大回撤；Alpha、Beta：相對基準的超額績效與敏感度。'); import io; choice=st.selectbox('預覽交易紀錄',[x[0] for x in downloads]); st.dataframe(pd.read_csv(io.StringIO(next(x[1] for x in downloads if x[0]==choice))).assign(方向=lambda x:np.where(x.units>0,'買入','賣出')).tail(50));st.download_button('每日淨值',pd.DataFrame(curves).to_csv(),'wealth.csv');st.download_button('績效',pd.DataFrame(results).to_csv(index=False),'metrics.csv')
 if page=='行為教練':
  shock=st.slider('股票假設跌幅',0,100,30);st.metric('情境損失',f"NT$ {profile['capital']*profile['stock']*shock/100:,.0f}");st.bar_chart(pd.Series(profile['bias'],index=['損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']));note=st.text_area('投資理由與重新評估條件');st.download_button('下載決策備忘錄',note,'journal.txt');st.caption('壓力測試是假設股票同步下跌、現金不變的情境，並非最大可能損失。')
 
@@ -225,7 +243,7 @@ if page=='進階策略研究':
    curves[name]=c.value; stats[name]=metrics(c,capital,bench); logs.append(t.assign(strategy=name)); assert verify(p,c,t,capital)<.001
   st.session_state['advanced_result']=(pd.DataFrame(curves),pd.DataFrame(stats).T,pd.concat(logs))
  if 'advanced_result' in st.session_state:
-  c,m,t=st.session_state['advanced_result']; st.line_chart(c); st.dataframe(m); st.download_button('下載策略交易紀錄',t.to_csv(index=False).encode('utf-8-sig'),'advanced_trades.csv'); st.caption('顯示上次執行結果；變更設定後請重新執行。規則為研究假設，並非已證實有效。')
+  c,m,t=st.session_state['advanced_result']; history_line(c,"策略資產淨值"); st.dataframe(m); st.download_button('下載策略交易紀錄',t.to_csv(index=False).encode('utf-8-sig'),'advanced_trades.csv'); st.caption('顯示上次執行結果；變更設定後請重新執行。規則為研究假設，並非已證實有效。')
 
 if page=='目標達成模擬':
  st.header('人生目標達成模擬')
@@ -273,6 +291,6 @@ if page=='多資產投資偏好':
   if old!=tuple(chosen) or g!=goal or prof!=repr(profile) or oldlimit!=limit:st.warning('設定已變更，請重新回測。')
   else:
    st.caption(f'共同交易日：{len(c)}；{c.index[0].date()} 至 {c.index[-1].date()}。每月再平衡。')
-   st.line_chart(c); st.dataframe(m.style.format({k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']})); st.dataframe(w.groupby('strategy').tail(1));
+   history_line(c,"策略資產淨值"); st.dataframe(m.style.format({k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']})); st.dataframe(w.groupby('strategy').tail(1));
    for label,data in [('歷史台幣調整價',full),('交易紀錄',t),('配置權重',w),('績效',m),('每日淨值',c)]:st.download_button('下載'+label,data.to_csv().encode('utf-8-sig'),label+'.csv')
    st.caption('共同收盤日近似成交，非同步實際下單；調整價單位為模擬單位。費率為研究假設，未計換匯價差、海外稅負。既有頁面保留原五股研究。')

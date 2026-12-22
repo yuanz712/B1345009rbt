@@ -3,6 +3,24 @@ import pandas as pd
 import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
+
+def historical_chart(fig, dates):
+    dates=pd.DatetimeIndex(pd.to_datetime(dates))
+    if len(dates)==0:return fig
+    lo,hi=dates.min(),dates.max()
+    for start,end,label,color in [('2015-06-01','2016-02-29','全球市場震盪','#A38AB9'),('2018-03-01','2019-12-31','貿易摩擦觀察期','#D8AD55'),('2020-03-11','2020-06-30','疫情初期市場震盪','#D99A42'),('2020-07-01','2021-12-31','疫情期間','#7895BD'),('2022-01-01','2023-05-05','疫情後期／升息交疊','#147D79'),('2023-05-06','2024-12-31','AI發展觀察期','#7895BD')]:
+        a,b=max(lo,pd.Timestamp(start)),min(hi,pd.Timestamp(end))
+        if a<b:
+            fig.add_vrect(x0=a.to_pydatetime(),x1=b.to_pydatetime(),fillcolor=color,opacity=.12,line_width=0,layer='below',annotation_text=label,annotation_position='top left')
+    fig.update_xaxes(title='日期',type='date')
+    return fig
+
+def history_line(data,title='',percent=False,area=False):
+    fig=(px.area if area else px.line)(data,title=title,labels={'index':'日期','variable':'系列','value':'數值'})
+    if percent:fig.update_yaxes(tickformat='.0%')
+    st.plotly_chart(historical_chart(fig,data.index),use_container_width=True)
+    st.caption('背景色為重大市場事件觀察區間（研究分段），不代表報酬變化由單一事件造成；僅標示資料涵蓋期間。')
+
 from sklearn.covariance import LedoitWolf
 from multi import GROUPS,SECTORS,STOCKS,TICKERS,EQUITY,download,allocate,backtest
 from engine import metrics
@@ -10,7 +28,7 @@ GROUP={t:g for g,ts in GROUPS.items() for t in ts}
 SECTOR={t:g for g,ts in SECTORS.items() for t in ts}
 ANALYSIS_PAGES=['多資產投資偏好','市場展望','投資組合','BL 實驗室','回測與交易','投資人情境分析','行為教練','進階策略研究','目標達成模擬']
 @st.cache_data(ttl=86400)
-def fetch(ts):return download(ts)
+def fetch(ts,long_history=False):return download(ts,long_history)
 def render(page,profile,demos,rules):
  st.header(page+'｜多資產分析')
  settings=st.session_state.setdefault('asset_settings',dict(tickers=TICKERS.copy(),goal='綜合配置',limit=.15,confidence=.5))
@@ -20,15 +38,19 @@ def render(page,profile,demos,rules):
   if st.button('儲存全站投資偏好',type='primary',disabled=not chosen):
    settings.update(tickers=chosen,goal=goal,limit=limit);st.session_state.pop('asset_prices',None);st.success('已儲存，全站分析共用此設定。')
  st.caption(f"已儲存商品 {len(settings['tickers'])} 種＋現金｜{settings['goal']}｜單一商品上限 {settings['limit']:.0%}")
+ mode=st.radio('歷史資料範圍',['完整所選商品（共同交易日）','2015年起長期研究（僅早期已上市商品）'],key='history_mode_'+page,index=int(st.session_state.get('long_history',False)))
+ long_history=mode.startswith('2015')
  if st.button('載入／更新真實歷史價格',key='fetch_'+page):
   try:
-   with st.spinner('下載共同交易日資料…'): st.session_state.asset_prices=fetch(tuple(settings['tickers']))
+   with st.spinner('下載共同交易日資料…'): st.session_state.asset_prices=fetch(tuple(settings['tickers']),long_history); st.session_state.long_history=long_history; st.session_state.history_request=tuple(settings['tickers'])
   except Exception as e:st.error(str(e))
  p=st.session_state.get('asset_prices')
- if p is None or list(p.columns)!=settings['tickers']:
+ if p is None or st.session_state.get('history_request')!=tuple(settings['tickers']) or st.session_state.get('long_history')!=long_history:
   st.info('請先載入真實歷史價格；未下載成功時不產生虛構績效。');return
  if len(p)<254:st.error('共同交易日不足254筆');return
  st.caption(f'{p.index[0].date()} 至 {p.index[-1].date()}｜台幣調整價｜共同交易日 {len(p)}')
+ excluded=[t for t in settings['tickers'] if t not in p.columns]
+ if excluded:st.warning('長期研究排除較晚上市或缺少早期資料的商品：'+', '.join(excluded))
  h=p.tail(757); r=h.pct_change().dropna(); mu=r.mean().values*252; cov=LedoitWolf().fit(r).covariance_*252+np.eye(p.shape[1])*1e-8
  goal=settings['goal'];limit=settings['limit'];conf=settings['confidence'];delta=lambda pr:10-8*min(pr['br'],pr['cap'])/100
  def alloc(pr,model='BL',bias=True,adaptive=True,c=None):return allocate(h,pr['stock'],delta(pr),model,goal,pr['bias'] if bias else None,adaptive,limit,conf if c is None else c)
@@ -53,7 +75,7 @@ def render(page,profile,demos,rules):
    if fit.success:frontier.append((np.sqrt(fit.x@cov@fit.x),fit.x@mu))
   st.plotly_chart(px.line(pd.DataFrame(frontier,columns=['年化波動','年化歷史報酬']),x='年化波動',y='年化歷史報酬',markers=True,title='限制型 MVO 近似效率前緣').update_layout(xaxis_tickformat='.0%',yaxis_tickformat='.0%'),use_container_width=True);st.caption('前緣使用基本商品、股票與產業限制；不含行為與自適應額外限制。')
  if page=='市場展望':
-  st.dataframe(pd.DataFrame({'歷史年化平均':mu,'年化波動':np.sqrt(np.diag(cov))},index=p.columns).style.format('{:.2%}'));st.line_chart(pd.DataFrame({g:(1+p[[t for t in ts if t in p]].pct_change().fillna(0).mean(axis=1)).cumprod() for g,ts in GROUPS.items() if set(ts)&set(p.columns)}));st.caption('類別等權每日報酬指數，非可交易績效。')
+  st.dataframe(pd.DataFrame({'歷史年化平均':mu,'年化波動':np.sqrt(np.diag(cov))},index=p.columns).style.format('{:.2%}'));history_line(pd.DataFrame({g:(1+p[[t for t in ts if t in p]].pct_change().fillna(0).mean(axis=1)).cumprod() for g,ts in GROUPS.items() if set(ts)&set(p.columns)}));st.caption('類別等權每日報酬指數，非可交易績效。')
  if page=='BL 實驗室':
   c=st.slider('整體觀點信心',0.,.99,float(min(conf,.99)),.01);settings['confidence']=c
   prior=2.5*cov@np.ones(len(mu))/len(mu);momentum=(h.iloc[-1]/h.iloc[-127]-1).values*2-.01;view=prior+.15*np.tanh((momentum-prior)/.30);post=prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*(1-c)/max(c,1e-8),view-prior)
@@ -69,8 +91,8 @@ def render(page,profile,demos,rules):
  if page=='投資人情境分析':
   rows={n:grouped(alloc(dict(br=v[0],cap=v[1],stock=v[2],capital=v[3],bias=v[4]))) for n,v in demos.items()};st.plotly_chart(px.bar(pd.DataFrame(rows).T.fillna(0),orientation='h',title='12種情境配置比較').update_layout(xaxis_tickformat='.0%'),use_container_width=True)
  if page in ['回測與交易','進階策略研究','投資人情境分析']:
-  start=st.date_input('回測起始',max(pd.Timestamp('2023-01-01'),p.index[253]).date());end=st.date_input('回測結束',p.index[-1].date());capital=st.number_input('比較本金',1,value=int(profile['capital']));freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); fee=st.selectbox('成本',['市場別假設','固定0.1%','固定0.25%']);fee_override={'市場別假設':None,'固定0.1%':.001,'固定0.25%':.0025}[fee]
-  names=st.multiselect('比較情境',list(demos),default=list(demos)[:3]) if page=='投資人情境分析' else ['個人'];sig=repr((settings,profile,start,end,capital,freq,fee,names));key='integrated_'+page
+  include_covid=st.checkbox('使用最長可回測期間（保留估計窗口）',value=True);start=st.date_input('回測起始',p.index[253].date() if include_covid else max(pd.Timestamp('2023-01-01'),p.index[253]).date());end=st.date_input('回測結束',p.index[-1].date());capital=st.number_input('比較本金',1,value=int(profile['capital']));freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); fee=st.selectbox('成本',['市場別假設','固定0.1%','固定0.25%']);fee_override={'市場別假設':None,'固定0.1%':.001,'固定0.25%':.0025}[fee]
+  names=st.multiselect('比較情境',list(demos),default=list(demos)[:3]) if page=='投資人情境分析' else ['個人'];sig=repr((settings,profile,start,end,capital,freq,fee,names,tuple(p.columns),str(p.index[0]),str(p.index[-1])));key='integrated_'+page
   if st.button('執行回測',type='primary'):
    st.session_state.pop(key,None)
    try:
@@ -89,6 +111,6 @@ def render(page,profile,demos,rules):
   if key in st.session_state:
    old,c,m,t,g=st.session_state[key]
    if old!=sig:st.warning('設定已改變，請重新回測。');return
-   st.line_chart(c);st.line_chart(c/c.cummax().clip(lower=capital)-1);st.dataframe(m);choice=st.selectbox('權重變化策略',g.strategy.unique());st.area_chart(g[g.strategy==choice].set_index('date').drop(columns='strategy'));st.dataframe(t.tail(50))
+   history_line(c,"資產淨值");history_line(c/c.cummax().clip(lower=capital)-1,"歷史回撤",percent=True);st.dataframe(m);choice=st.selectbox('權重變化策略',g.strategy.unique());history_line(g[g.strategy==choice].set_index('date').drop(columns='strategy'), '再平衡權重變化',percent=True,area=True);st.dataframe(t.tail(50))
    for label,data in [('交易',t),('權重',g),('績效',m),('淨值',c),('歷史價格',p)]:st.download_button('下載'+label,data.to_csv().encode('utf-8-sig'),label+'.csv')
  st.caption('研究用途：共同收盤日近似、調整價模擬單位、未計換匯價差及海外稅負；固定候選池存在存活者偏誤。')
