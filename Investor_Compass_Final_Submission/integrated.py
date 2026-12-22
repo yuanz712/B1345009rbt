@@ -4,6 +4,31 @@ import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
 
+def explain(what, result, next_step, technical=''):
+    with st.container(border=True):
+        st.markdown('**圖表解讀**')
+        st.write(what)
+        st.markdown('**你的結果**')
+        st.write(result)
+        st.markdown('**可考慮的下一步**')
+        st.write(next_step)
+        if st.session_state.get('reading_mode')=='專業模式' and technical:
+            st.caption(technical)
+
+def profile_explain(pr):
+    gap=pr['br']-pr['cap']
+    explain('雷達圖呈現風險意願、財務能力與四項行為特徵。',f"風險意願 {pr['br']:.0f} 分，財務能力 {pr['cap']:.0f} 分；股票上限 {pr['stock']:.0%}。"+(' 意願高於能力。' if gap>0 else ' 財務能力不低於意願。'), '若意願高於能力，優先檢查生活費、負債及緊急預備金；否則仍須確認投資期限。','分數是問卷規則結果，不是臨床或統計診斷。')
+
+def performance_explain(m):
+    if '策略' not in m or m.empty:return
+    parts=[]
+    for col,label in [('CAGR','年化報酬'),('Sharpe','夏普比率')]:
+        if col in m:
+            v=pd.to_numeric(m[col],errors='coerce').replace([np.inf,-np.inf],np.nan).dropna()
+            if len(v):
+                i=v.idxmax();parts.append(f"{label}最高：{m.loc[i,'策略']}（{v.loc[i]:.2%}）" if col=='CAGR' else f"{label}最高：{m.loc[i,'策略']}（{v.loc[i]:.2f}）")
+    explain('年化報酬衡量成長速度；夏普比率衡量每單位波動的超額報酬；最大回撤衡量歷史高點至低點的跌幅。','；'.join(parts) or '有效績效數據不足。','比較報酬時同時檢查最大回撤及財務承受能力；歷史排名不保證未來。','Sharpe 使用年化超額報酬與波動率；依 engine.metrics 的實際定義。')
+
 def historical_chart(fig, dates):
     dates=pd.DatetimeIndex(pd.to_datetime(dates))
     if len(dates)==0:return fig
@@ -19,6 +44,16 @@ def history_line(data,title='',percent=False,area=False):
     fig=(px.area if area else px.line)(data,title=title,labels={'index':'日期','variable':'系列','value':'數值'})
     if percent:fig.update_yaxes(tickformat='.0%')
     st.plotly_chart(historical_chart(fig,data.index),use_container_width=True)
+    
+    if len(data)>1:
+        d=pd.DataFrame(data).apply(pd.to_numeric,errors='coerce'); valid=d.dropna(how='all',axis=1)
+        if not valid.empty:
+            if '回撤' in title:
+                lows=valid.min().dropna(); name=lows.idxmin(); explain('回撤是相對歷史高點的跌幅。',f'{name} 最深回撤 {lows[name]:.1%}。','檢查此跌幅是否超過可承受損失；未來可能更深。')
+            elif area:
+                last=valid.iloc[-1].dropna(); explain('每次再平衡後各商品的目標權重。',f'最後一期最大權重：{last.idxmax()}（{last.max():.1%}）。' if len(last) else '最後一期資料不足。','檢查權重集中及交易成本。')
+            else:
+                change=(valid.iloc[-1]/valid.iloc[0].replace(0,np.nan)-1).replace([np.inf,-np.inf],np.nan).dropna(); explain('曲線顯示期間內資產價值或類別指數變化。',f'期間變化最高：{change.idxmax()}（{change.max():.1%}）。' if len(change) else '起訖資料不足。','比較下跌期間及波動，不單看期末排名。')
     st.caption('背景色為重大市場事件觀察區間（研究分段），不代表報酬變化由單一事件造成；僅標示資料涵蓋期間。')
 
 from sklearn.covariance import LedoitWolf
@@ -58,13 +93,16 @@ def render(page,profile,demos,rules):
   a=pd.Series(w,index=p.columns).groupby(lambda t:kind.get(t,'其他')).sum();a['現金']=max(0,1-w.sum());return a
  def charts(w):
   a=grouped(w);st.plotly_chart(px.pie(names=a.index,values=a.values,hole=.55,title='資產類別配置'),use_container_width=True)
-  a=grouped(w,{t:'台灣上市' if t.endswith('.TW') else '美國上市' for t in p.columns});st.bar_chart(a);st.caption('上市市場非 ETF 穿透地區曝險。')
-  a=grouped(w,{t:SECTOR.get(t,'ETF（未穿透）') for t in p.columns});st.bar_chart(a)
-  risk=w*(cov@w);total=risk.sum();st.dataframe(pd.DataFrame({'商品':p.columns,'權重':w,'風險貢獻比例':risk/total if total>0 else risk}).style.format({'權重':'{:.2%}','風險貢獻比例':'{:.2%}'}));st.caption('負風險貢獻表示分散效果；現金報酬假設0。')
+  explain('資產類別圖顯示資金分配。',f'最大類別 {a.idxmax()}：{a.max():.1%}；現金 {a.get("現金",0):.1%}。','確認現金足以支應近期需求，並檢查集中風險。')
+  a=grouped(w,{t:'台灣上市' if t.endswith('.TW') else '美國上市' for t in p.columns});st.bar_chart(a);st.caption('上市市場非 ETF 穿透地區曝險。');explain('上市市場分布不等於實際營收地區。',f'最大配置：{a.idxmax()} {a.max():.1%}。','檢查匯率與跨市場風險。')
+  a=grouped(w,{t:SECTOR.get(t,'ETF（未穿透）') for t in p.columns});st.bar_chart(a);explain('直接個股產業及ETF配置。',f'最大分類：{a.idxmax()} {a.max():.1%}。','ETF可能持有相同個股，需另查成分。')
+  risk=w*(cov@w);total=risk.sum();st.dataframe(pd.DataFrame({'商品':p.columns,'權重':w,'風險貢獻比例':risk/total if total>0 else risk}).style.format({'權重':'{:.2%}','風險貢獻比例':'{:.2%}'}));st.caption('負風險貢獻表示分散效果；現金報酬假設0。');explain('風險貢獻衡量各商品對組合波動的影響。',f'最大風險貢獻：{p.columns[np.argmax(risk)]}（{risk.max()/total:.1%}）。' if total>0 else '組合估計風險為零。','檢查高風險貢獻商品是否過度集中。')
  w=alloc(profile)
+ profile_explain(profile)
  if page in ['多資產投資偏好','投資組合']:
   charts(w)
   st.plotly_chart(px.imshow(r.corr(),zmin=-1,zmax=1,color_continuous_scale='RdBu_r',title='資產相關性'),use_container_width=True)
+  corr=r.corr(); pairs=corr.where(np.triu(np.ones(corr.shape),1).astype(bool)).stack(); explain('相關性越接近1，商品越容易同方向變動。',f'最高相關組合：{pairs.idxmax()[0]} 與 {pairs.idxmax()[1]}（{pairs.max():.2f}）。' if len(pairs) else '商品不足以比較。','高相關商品不一定能有效分散風險。')
   from scipy.optimize import minimize
   eq=np.array([t in EQUITY for t in p.columns]);upper=np.array([min(limit,.15) if GROUP[t]=='黃金及商品 ETF' else limit for t in p.columns]);cons=[{'type':'ineq','fun':lambda z:1-z.sum()},{'type':'ineq','fun':lambda z:profile['stock']-z[eq].sum()}]
   for ts in SECTORS.values():
@@ -73,23 +111,23 @@ def render(page,profile,demos,rules):
   for d in np.geomspace(.05,100,18):
    fit=minimize(lambda z:d/2*z@cov@z-mu@z,np.zeros(len(mu)),bounds=list(zip(np.zeros(len(mu)),upper)),constraints=cons,method='SLSQP')
    if fit.success:frontier.append((np.sqrt(fit.x@cov@fit.x),fit.x@mu))
-  st.plotly_chart(px.line(pd.DataFrame(frontier,columns=['年化波動','年化歷史報酬']),x='年化波動',y='年化歷史報酬',markers=True,title='限制型 MVO 近似效率前緣').update_layout(xaxis_tickformat='.0%',yaxis_tickformat='.0%'),use_container_width=True);st.caption('前緣使用基本商品、股票與產業限制；不含行為與自適應額外限制。')
+  st.plotly_chart(px.line(pd.DataFrame(frontier,columns=['年化波動','年化歷史報酬']),x='年化波動',y='年化歷史報酬',markers=True,title='限制型 MVO 近似效率前緣').update_layout(xaxis_tickformat='.0%',yaxis_tickformat='.0%'),use_container_width=True);st.caption('前緣使用基本商品、股票與產業限制；不含行為與自適應額外限制。');explain('效率前緣比較模型估計的報酬與波動。',f'成功求解 {len(frontier)} 個配置點。','不要只選最高估計報酬；依可承受波動比較。','SLSQP 限制型 MVO；歷史均值及 Ledoit-Wolf 共變異數。')
  if page=='市場展望':
   st.dataframe(pd.DataFrame({'歷史年化平均':mu,'年化波動':np.sqrt(np.diag(cov))},index=p.columns).style.format('{:.2%}'));history_line(pd.DataFrame({g:(1+p[[t for t in ts if t in p]].pct_change().fillna(0).mean(axis=1)).cumprod() for g,ts in GROUPS.items() if set(ts)&set(p.columns)}));st.caption('類別等權每日報酬指數，非可交易績效。')
  if page=='BL 實驗室':
   c=st.slider('整體觀點信心',0.,.99,float(min(conf,.99)),.01);settings['confidence']=c
   prior=2.5*cov@np.ones(len(mu))/len(mu);momentum=(h.iloc[-1]/h.iloc[-127]-1).values*2-.01;view=prior+.15*np.tanh((momentum-prior)/.30);post=prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*(1-c)/max(c,1e-8),view-prior)
-  st.dataframe(pd.DataFrame({'歷史平均':mu,'先驗':prior,'動能觀點':view,'後驗':post,'MVO':alloc(profile,'MVO',False,False),'BL':alloc(profile,'BL',False,False,c)},index=p.columns).style.format('{:.2%}'));charts(alloc(profile,c=c));st.caption('整體信心已同步至其他頁面；個別信心實驗保留於五股對照模式。')
+  st.dataframe(pd.DataFrame({'歷史平均':mu,'先驗':prior,'動能觀點':view,'後驗':post,'MVO':alloc(profile,'MVO',False,False),'BL':alloc(profile,'BL',False,False,c)},index=p.columns).style.format('{:.2%}'));charts(alloc(profile,c=c));explain('BL 將先驗與投資觀點結合。',f'目前信心 {c:.0%}；後驗相對先驗最大變動 {np.max(np.abs(post-prior)):.1%}。','信心越高通常越依賴觀點；先檢查觀點依據。');st.caption('整體信心已同步至其他頁面；個別信心實驗保留於五股對照模式。')
  if page=='行為教練':
-  shock=st.slider('股票同步跌幅（%）',0,100,30);st.metric('情境損失',f"NT$ {profile['capital']*w[[t in EQUITY for t in p.columns]].sum()*shock/100:,.0f}");st.bar_chart(pd.Series(profile['bias'],index=['損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']));charts(w);note=st.text_area('投資決策備忘錄');st.download_button('下載備忘錄',note,'journal.txt');st.caption('其他資產價格不變的假設情境。')
+  shock=st.slider('股票同步跌幅（%）',0,100,30);st.metric('情境損失',f"NT$ {profile['capital']*w[[t in EQUITY for t in p.columns]].sum()*shock/100:,.0f}");st.bar_chart(pd.Series(profile['bias'],index=['損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']));charts(w);note=st.text_area('投資決策備忘錄');st.download_button('下載備忘錄',note,'journal.txt');st.caption('其他資產價格不變的假設情境。');explain('壓力測試不是預測，而是假設股票同步下跌。',f'假設損失占本金 {w[[t in EQUITY for t in p.columns]].sum()*shock/100:.1%}。','若損失超出承受能力，重新檢查股票上限及現金需求。')
  if page=='目標達成模擬':
   st.selectbox('人生目標',['退休','買房','留學','其他']);target=st.number_input('目標金額',1,value=1000000);years=st.slider('期限（年）',1,30,10);monthly=st.number_input('每月投入',0,value=5000)
   if st.button('模擬達標比例'):
    rr=pd.Series(p.pct_change().dropna().values@w,index=p.index[1:]).resample('MS').apply(lambda x:(1+x).prod()-1);draw=np.random.default_rng(42).choice(rr, size=(3000,years*12));v=np.full(3000,float(profile['capital']));paths=[np.quantile(v,[.1,.5,.9])]
    for x in draw.T:v=v*(1+x)+monthly;paths.append(np.quantile(v,[.1,.5,.9]))
-   st.metric('模擬達標比例',f'{(v>=target).mean():.1%}');st.line_chart(pd.DataFrame(paths,columns=['P10','中位數','P90']).assign(目標=target));st.caption('固定權重歷史月報酬重抽樣；未計稅費通膨，非真實成功機率。')
+   st.metric('模擬達標比例',f'{(v>=target).mean():.1%}');st.line_chart(pd.DataFrame(paths,columns=['P10','中位數','P90']).assign(目標=target));st.caption('固定權重歷史月報酬重抽樣；未計稅費通膨，非真實成功機率。');explain('模擬線顯示不同歷史重抽樣路徑的資產分布。',f'期末中位數 NT$ {np.median(v):,.0f}；相對目標差額 NT$ {np.median(v)-target:,.0f}。','若達標比例偏低，可試算延長期限或增加投入，而非直接提高風險。')
  if page=='投資人情境分析':
-  rows={n:grouped(alloc(dict(br=v[0],cap=v[1],stock=v[2],capital=v[3],bias=v[4]))) for n,v in demos.items()};st.plotly_chart(px.bar(pd.DataFrame(rows).T.fillna(0),orientation='h',title='12種情境配置比較').update_layout(xaxis_tickformat='.0%'),use_container_width=True)
+  rows={n:grouped(alloc(dict(br=v[0],cap=v[1],stock=v[2],capital=v[3],bias=v[4]))) for n,v in demos.items()};st.plotly_chart(px.bar(pd.DataFrame(rows).T.fillna(0),orientation='h',title='12種情境配置比較').update_layout(xaxis_tickformat='.0%'),use_container_width=True);explain('比較不同問卷輪廓下的資產配置。',f'目前比較 {len(rows)} 種示範情境。','情境是研究樣本，不是經統計驗證的客戶分群。')
  if page in ['回測與交易','進階策略研究','投資人情境分析']:
   include_covid=st.checkbox('使用最長可回測期間（保留估計窗口）',value=True);start=st.date_input('回測起始',p.index[253].date() if include_covid else max(pd.Timestamp('2023-01-01'),p.index[253]).date());end=st.date_input('回測結束',p.index[-1].date());capital=st.number_input('比較本金',1,value=int(profile['capital']));freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); fee=st.selectbox('成本',['市場別假設','固定0.1%','固定0.25%']);fee_override={'市場別假設':None,'固定0.1%':.001,'固定0.25%':.0025}[fee]
   names=st.multiselect('比較情境',list(demos),default=list(demos)[:3]) if page=='投資人情境分析' else ['個人'];sig=repr((settings,profile,start,end,capital,freq,fee,names,tuple(p.columns),str(p.index[0]),str(p.index[-1])));key='integrated_'+page
@@ -111,6 +149,6 @@ def render(page,profile,demos,rules):
   if key in st.session_state:
    old,c,m,t,g=st.session_state[key]
    if old!=sig:st.warning('設定已改變，請重新回測。');return
-   history_line(c,"資產淨值");history_line(c/c.cummax().clip(lower=capital)-1,"歷史回撤",percent=True);st.dataframe(m);choice=st.selectbox('權重變化策略',g.strategy.unique());history_line(g[g.strategy==choice].set_index('date').drop(columns='strategy'), '再平衡權重變化',percent=True,area=True);st.dataframe(t.tail(50))
+   history_line(c,"資產淨值");history_line(c/c.cummax().clip(lower=capital)-1,"歷史回撤",percent=True);st.dataframe(m);performance_explain(m);choice=st.selectbox('權重變化策略',g.strategy.unique());history_line(g[g.strategy==choice].set_index('date').drop(columns='strategy'), '再平衡權重變化',percent=True,area=True);st.dataframe(t.tail(50))
    for label,data in [('交易',t),('權重',g),('績效',m),('淨值',c),('歷史價格',p)]:st.download_button('下載'+label,data.to_csv().encode('utf-8-sig'),label+'.csv')
  st.caption('研究用途：共同收盤日近似、調整價模擬單位、未計換匯價差及海外稅負；固定候選池存在存活者偏誤。')
