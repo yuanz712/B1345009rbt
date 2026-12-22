@@ -3,3 +3,7 @@ numpy
 pandas
 scipy
 plotly
+
+yfinance>=0.2.54
+
+scikit-learn>=1.3

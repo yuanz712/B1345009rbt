@@ -38,7 +38,7 @@ h1,h2,h3{color:#123e50!important}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
 </style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
-PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練','進階策略研究','目標達成模擬']
+PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練','進階策略研究','目標達成模擬','多資產投資偏好']
 def open_survey():
  st.session_state.navigation='問卷與確認'
  st.session_state.pop('profile',None)
@@ -197,3 +197,43 @@ if page=='目標達成模擬':
   for i in range(years*12):
    v=v*(1+draws[:,i])+monthly; paths.append(np.quantile(v,[.1,.5,.9]))
   st.metric('模擬達標比例',f'{(v>=target).mean():.1%}'); st.line_chart(pd.DataFrame(paths,columns=['第10百分位','中位數','第90百分位']).assign(目標=target)); st.caption('固定權重、歷史月報酬獨立重抽樣3000次；現金報酬0，未計稅費、通膨與未來市場結構變化。模擬比例不是實際成功機率。')
+
+if page=='多資產投資偏好':
+ from multi import GROUPS,SECTORS,STOCKS,download,backtest,allocate
+ st.header('多資產投資偏好')
+ st.caption('60種商品＋現金｜台幣計價｜現金為必要的流動性部位，報酬假設0。')
+ chosen=[]
+ for i,(group,tickers) in enumerate(GROUPS.items()):
+  with st.container(border=True):
+   if st.checkbox(group,value=True,key='multi_group_'+str(i)):chosen+=tickers
+   st.caption(' · '.join(tickers))
+ sectors=st.multiselect('個股產業偏好',list(SECTORS),default=list(SECTORS))
+ allowed={t for sector in sectors for t in SECTORS[sector]}
+ chosen=[t for t in chosen if t not in STOCKS or t in allowed]
+ chosen=st.multiselect('商品池（可個別排除）',chosen,default=chosen)
+ limit=st.select_slider('單一商品持有上限',options=[.10,.15,.25],value=.15,format_func=lambda x:f'{x:.0%}')
+ st.caption(f'已選 {len(chosen)} 種商品；直接個股同產業上限30%，ETF穿透曝險未計。')
+ goal=st.radio('投資目標偏好' ,['綜合配置','資本成長','穩定收益','資產保值','降低波動'])
+ st.caption('穩定收益以較高風險厭惡係數代理，並非直接最佳化配息。')
+ @st.cache_data(ttl=86400)
+ def fetch_multi(tickers):return download(tickers)
+ if st.button('取得真實歷史資料並回測',type='primary'):
+  st.session_state.pop('multi_result',None)
+  try:
+   with st.spinner('取得 Yahoo Finance 歷史資料並計算…'):
+    if not chosen:raise ValueError('請至少選一種商品')
+    full=fetch_multi(tuple(chosen)); prices=full[chosen] if chosen else full.iloc[:,:0]; capital=profile['capital']; delta=10-8*min(profile['br'],profile['cap'])/100
+    if not chosen:raise ValueError('請至少選一類商品；純現金報酬假設為0。')
+    curves={}; stats=[]; logs=[]; targets=[]
+    for label,model,bias,adaptive in [('MVO','MVO',None,False),('BL','BL',None,False),('等權重限制基準','Equal',None,False),('行為自適應 BL','BL',profile['bias'],True)]:
+     v,t,w=backtest(prices,'2023-01-01',capital,profile['stock'],delta,model,goal,bias,adaptive,limit); curves[label]=v.value; logs.append(t.assign(strategy=label)); targets.append(w.assign(strategy=label)); stats.append((label,v))
+    benchmark=curves['等權重限制基準']; result=pd.DataFrame([{'策略':label,**metrics(v,capital,benchmark)} for label,v in stats]); st.session_state['multi_result']=(pd.DataFrame(curves),result,pd.concat(logs),pd.concat(targets),full,tuple(chosen),goal,capital,repr(profile),limit)
+  except Exception as e:st.error('無法完成多資產回測：'+str(e)+'。不使用虛構價格；請稍後重試。')
+ if 'multi_result' in st.session_state:
+  c,m,t,w,full,old,g,capital,prof,oldlimit=st.session_state['multi_result']
+  if old!=tuple(chosen) or g!=goal or prof!=repr(profile) or oldlimit!=limit:st.warning('設定已變更，請重新回測。')
+  else:
+   st.caption(f'共同交易日：{len(c)}；{c.index[0].date()} 至 {c.index[-1].date()}。每月再平衡。')
+   st.line_chart(c); st.dataframe(m.style.format({k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']})); st.dataframe(w.groupby('strategy').tail(1));
+   for label,data in [('歷史台幣調整價',full),('交易紀錄',t),('配置權重',w),('績效',m),('每日淨值',c)]:st.download_button('下載'+label,data.to_csv().encode('utf-8-sig'),label+'.csv')
+   st.caption('共同收盤日近似成交，非同步實際下單；調整價單位為模擬單位。費率為研究假設，未計換匯價差、海外稅負。既有頁面保留原五股研究。')
