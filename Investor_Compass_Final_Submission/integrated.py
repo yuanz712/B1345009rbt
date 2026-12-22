@@ -43,7 +43,15 @@ def historical_chart(fig, dates):
 def history_line(data,title='',percent=False,area=False):
     fig=(px.area if area else px.line)(data,title=title,labels={'index':'日期','variable':'系列','value':'數值'})
     if percent:fig.update_yaxes(tickformat='.0%')
-    st.plotly_chart(historical_chart(fig,data.index),use_container_width=True)
+    try:
+        fig=historical_chart(fig,data.index)
+    except Exception as exc:
+        st.caption(f'事件背景暫無法顯示：{exc}')
+    try:
+        st.plotly_chart(fig,use_container_width=True)
+    except Exception as exc:
+        st.warning(f'互動圖表無法顯示，改用基本圖表：{exc}')
+        st.line_chart(data)
     
     if len(data)>1:
         d=pd.DataFrame(data).apply(pd.to_numeric,errors='coerce'); valid=d.dropna(how='all',axis=1)
@@ -73,7 +81,7 @@ def render(page,profile,demos,rules):
   if st.button('儲存全站投資偏好',type='primary',disabled=not chosen):
    settings.update(tickers=chosen,goal=goal,limit=limit);st.session_state.pop('asset_prices',None);st.success('已儲存，全站分析共用此設定。')
  st.caption(f"已儲存商品 {len(settings['tickers'])} 種＋現金｜{settings['goal']}｜單一商品上限 {settings['limit']:.0%}")
- mode=st.radio('歷史資料範圍',['完整所選商品（共同交易日）','2015年起長期研究（僅早期已上市商品）'],key='history_mode_'+page,index=int(st.session_state.get('long_history',False)))
+ mode=st.radio('歷史資料範圍',['完整所選商品（共同交易日）','2015年起長期研究（僅早期已上市商品）'],key='history_mode_'+page+'_'+str(st.session_state.get('long_history',False)),index=int(st.session_state.get('long_history',False)))
  long_history=mode.startswith('2015')
  if st.button('載入／更新真實歷史價格',key='fetch_'+page):
   try:
@@ -132,7 +140,6 @@ def render(page,profile,demos,rules):
   include_covid=st.checkbox('使用最長可回測期間（保留估計窗口）',value=True);start=st.date_input('回測起始',p.index[253].date() if include_covid else max(pd.Timestamp('2023-01-01'),p.index[253]).date());end=st.date_input('回測結束',p.index[-1].date());capital=st.number_input('比較本金',1,value=int(profile['capital']));freq=st.selectbox('再平衡',['Monthly','Quarterly','Hold']); fee=st.selectbox('成本',['市場別假設','固定0.1%','固定0.25%']);fee_override={'市場別假設':None,'固定0.1%':.001,'固定0.25%':.0025}[fee]
   names=st.multiselect('比較情境',list(demos),default=list(demos)[:3]) if page=='投資人情境分析' else ['個人'];sig=repr((settings,profile,start,end,capital,freq,fee,names,tuple(p.columns),str(p.index[0]),str(p.index[-1])));key='integrated_'+page
   if st.button('執行回測',type='primary'):
-   st.session_state.pop(key,None)
    try:
     if start>=end or not names:raise ValueError('請確認日期及情境')
     curves={};logs=[];targets=[];stats=[]
@@ -141,14 +148,23 @@ def render(page,profile,demos,rules):
      if page=='投資人情境分析':variants=variants[-2:]
      results=[]
      for label,model,bias,adaptive,emotion in variants:
-      v,t,g=backtest(p,start,capital,pr['stock'],delta(pr),model,goal,bias,adaptive,limit,conf,end,freq,emotion,fee_override);name=n+' '+label;curves[name]=v.value;logs.append(t.assign(strategy=name));targets.append(g.assign(strategy=name));results.append((name,v))
-     bench=next(v.value for name,v in results if '等權重' in name)
-     for name,v in results:stats.append({'策略':name,**metrics(v,capital,bench)})
-    st.session_state[key]=(sig,pd.DataFrame(curves),pd.DataFrame(stats),pd.concat(logs),pd.concat(targets))
+      try:
+       v,t,g=backtest(p,start,capital,pr['stock'],delta(pr),model,goal,bias,adaptive,limit,conf,end,freq,emotion,fee_override);name=n+' '+label;curves[name]=v.value;logs.append(t.assign(strategy=name));targets.append(g.assign(strategy=name));results.append((name,v))
+      except Exception as exc:st.warning(f'{n} {label} 無法完成：{exc}')
+     if not results:continue
+     bench=next((v.value for name,v in results if '等權重' in name),None)
+     for name,v in results:
+      try:stats.append({'策略':name,**metrics(v,capital,bench)})
+      except Exception as exc:st.warning(f'{name} 績效指標無法計算：{exc}')
+    if not curves:raise ValueError('所有策略均未完成，請檢查上方錯誤。')
+    st.session_state[key]=(sig,pd.DataFrame(curves),pd.DataFrame(stats),pd.concat(logs),pd.concat(targets),capital)
    except Exception as e:st.error('回測失敗：'+str(e))
   if key in st.session_state:
-   old,c,m,t,g=st.session_state[key]
-   if old!=sig:st.warning('設定已改變，請重新回測。');return
-   history_line(c,"資產淨值");history_line(c/c.cummax().clip(lower=capital)-1,"歷史回撤",percent=True);st.dataframe(m);performance_explain(m);choice=st.selectbox('權重變化策略',g.strategy.unique());history_line(g[g.strategy==choice].set_index('date').drop(columns='strategy'), '再平衡權重變化',percent=True,area=True);st.dataframe(t.tail(50))
+   saved=st.session_state[key]
+   old,c,m,t,g=saved[:5]
+   if old!=sig:st.warning('以下為上一次成功回測結果，並非目前設定。請重新執行回測以更新。')
+   previous_capital=saved[5] if len(saved)>5 else (float(c.iloc[0].max()) if old!=sig else capital)
+   history_line(c,"資產淨值");history_line(c/c.cummax().clip(lower=previous_capital)-1,"歷史回撤",percent=True);st.dataframe(m);performance_explain(m);choice=st.selectbox('權重變化策略',g.strategy.unique());history_line(g[g.strategy==choice].set_index('date').drop(columns='strategy'), '再平衡權重變化',percent=True,area=True);st.dataframe(t.tail(50))
    for label,data in [('交易',t),('權重',g),('績效',m),('淨值',c),('歷史價格',p)]:st.download_button('下載'+label,data.to_csv().encode('utf-8-sig'),label+'.csv')
+  if page in ['回測與交易','進階策略研究','投資人情境分析'] and key not in st.session_state:st.info('按下執行回測後，將顯示資產淨值、歷史回撤、績效及再平衡權重。')
  st.caption('研究用途：共同收盤日近似、調整價模擬單位、未計換匯價差及海外稅負；固定候選池存在存活者偏誤。')
