@@ -20,7 +20,21 @@ st.markdown("""<style>
 h1,h2,h3{color:#123e50!important}
 .stButton button,.stDownloadButton button{border-radius:10px;border-color:#a6c5ca}
 .stButton button[kind=primary]{background:#147d79;color:white;border-color:#147d79}
-[data-testid=stRadio] label{padding:4px 0}
+[data-testid=stSidebar] [data-testid=stVerticalBlock]{gap:.42rem}
+[data-testid=stSidebar] .stButton button{min-height:44px;border-radius:13px;text-align:left;justify-content:flex-start;padding:10px 15px;background:#fff;border:1px solid #d1e1e5;color:#183344;box-shadow:0 2px 5px #18334408}
+[data-testid=stSidebar] .stButton button[kind=primary], [data-testid=stSidebar] .stButton button[data-testid=stBaseButton-primary]{background:#147d79;color:white;border-color:#147d79}
+[data-testid=stSidebar] .stButton button:hover{border-color:#147d79}
+[data-testid=stRadio] [role=radiogroup]{gap:8px}
+[data-testid=stRadio] label[data-baseweb=radio]{padding:12px 15px;background:white;border:1px solid #d5e3e8;border-radius:12px;min-height:46px;box-sizing:border-box;transition:background .15s,border-color .15s}
+[data-testid=stRadio] label[data-baseweb=radio]:has(input:checked){background:#e0f3f0;border-color:#147d79;box-shadow:inset 0 0 0 1px #147d79}
+[data-testid=stRadio] label[data-baseweb=radio]>div:first-child{border-radius:5px!important}
+[data-testid=stRadio] label[data-baseweb=radio]>div:first-child>div{border-radius:3px!important}
+[data-testid=stExpander] details{background:white;border:1px solid #d5e3e8;border-radius:16px;overflow:hidden}
+[data-testid=stPlotlyChart], [data-testid=stDataFrame]{background:white;border:1px solid #d5e3e8;border-radius:16px;padding:8px;overflow:hidden}
+[data-testid=stMetric]{border-radius:18px}
+.stButton button,.stDownloadButton button{min-height:44px;border-radius:12px}
+[data-baseweb=select]>div,[data-baseweb=input], [data-baseweb=base-input]{border-radius:12px!important}
+@media(max-width:850px){.ic-brand{padding:20px}.ic-brand h1{font-size:1.65rem}[data-testid=stMetric]{padding:12px}}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
 </style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
@@ -31,7 +45,14 @@ def open_survey():
  st.session_state.pop('draft',None)
  for k in list(st.session_state):
   if k.startswith('survey_') or k.startswith('backtest_'):del st.session_state[k]
-page=st.sidebar.radio('功能',PAGES,key='navigation')
+if 'navigation' not in st.session_state: st.session_state.navigation=PAGES[0]
+def navigate(destination):
+ st.session_state.navigation=destination
+with st.sidebar:
+ st.markdown('### 功能選單')
+ for destination in PAGES:
+  st.button(destination,key='nav_'+destination,type='primary' if st.session_state.navigation==destination else 'secondary',use_container_width=True,on_click=navigate,args=(destination,))
+page=st.session_state.navigation
 size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
 DEMOS={
  '安穩退休族':(25,40,.25,3000000,[85,20,15,45],'退休後重視資產保存，避免生活費受市場波動影響。'),
