@@ -24,7 +24,7 @@ h1,h2,h3{color:#123e50!important}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
 </style><div class="ic-brand"><h1>Investor Compass</h1><p>人本智能理財研究平台 ｜ 歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
-PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練']
+PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','模擬客戶','行為教練','進階策略研究','目標達成模擬']
 def open_survey():
  st.session_state.navigation='問卷與確認'
  st.session_state.pop('profile',None)
@@ -150,3 +150,29 @@ if page in ['回測與交易','模擬客戶']:
   wealth=pd.DataFrame(curves); st.subheader('資產淨值'); st.plotly_chart(px.line(wealth,labels={'index':'日期','value':'資產淨值（元）','variable':'策略'}).update_yaxes(rangemode='normal'),use_container_width=True); st.subheader('歷史回撤'); st.plotly_chart(px.line(wealth/wealth.cummax().clip(lower=capital)-1,labels={'index':'日期','value':'回撤','variable':'策略'}).update_yaxes(tickformat='.1%'),use_container_width=True); result=pd.DataFrame(results); st.dataframe(result.style.format({**{k:'{:.2%}' for k in ['Return','CAGR','Vol','Drawdown','Alpha','TrackingError']},**{k:'{:.3f}' for k in ['Sharpe','Beta','InformationRatio']},'對帳最大誤差':'{:.8f}'})); st.write('本次累積報酬最高：'+str(result.loc[result.Return.idxmax(),'策略'])+'；歷史績效不代表未來。'); st.caption('CAGR：年化報酬；Vol：年化波動；Sharpe：每單位風險的超額報酬；Drawdown：最大回撤；Alpha、Beta：相對基準的超額績效與敏感度。'); import io; choice=st.selectbox('預覽交易紀錄',[x[0] for x in downloads]); st.dataframe(pd.read_csv(io.StringIO(next(x[1] for x in downloads if x[0]==choice))).assign(方向=lambda x:np.where(x.units>0,'買入','賣出')).tail(50));st.download_button('每日淨值',pd.DataFrame(curves).to_csv(),'wealth.csv');st.download_button('績效',pd.DataFrame(results).to_csv(index=False),'metrics.csv')
 if page=='行為教練':
  shock=st.slider('股票假設跌幅',0,100,30);st.metric('情境損失',f"NT$ {profile['capital']*profile['stock']*shock/100:,.0f}");st.bar_chart(pd.Series(profile['bias'],index=['損失趨避','從眾','過度自信','情緒交易']));note=st.text_area('投資理由與重新評估條件');st.download_button('下載決策備忘錄',note,'journal.txt');st.caption('壓力測試是假設股票同步下跌、現金不變的情境，並非最大可能損失。')
+
+if page=='進階策略研究':
+ st.header('行為金融 × 自適應策略')
+ st.caption('研究假設：行為分數限制模型信心及集中度；市場近20日年化波動超過25%時降低股票曝險至原上限65%。恐慌情境：近20日市場跌逾8%時降低股票曝險至25%，訊號解除後恢復。所有訊號僅使用前一交易日以前資料。')
+ conf=st.slider('基礎觀點信心',0.,1.,.5,.05)
+ bias=profile['bias']; adjusted=conf*(1-.5*max(bias[1],bias[2])/100)
+ st.metric('行為修正後信心',f'{adjusted:.1%}',f'{adjusted-conf:+.1%}')
+ st.metric('單一股票占股票部位上限',f'{max(1/p.shape[1],1-.65*bias[2]/100):.1%}')
+ if st.button('執行四策略比較',type='primary'):
+  curves={}; stats={}; logs=[]; capital=profile['capital']; bench=(1+p.pct_change().fillna(0).mean(axis=1)).cumprod()
+  for name,opts in [('原始 BL',{}),('行為修正 BL',dict(behavior=bias)),('行為＋市場自適應',dict(behavior=bias,adaptive=True)),('恐慌交易情境',dict(emotion=True))]:
+   c,t,w=simulate(p,'2023-01-01',p.index[-1],capital,.001,profile['stock'],10-8*min(profile['br'],profile['cap'])/100,confidence=conf,**opts)
+   curves[name]=c.value; stats[name]=metrics(c,capital,bench); logs.append(t.assign(strategy=name)); assert verify(p,c,t,capital)<.001
+  st.session_state['advanced_result']=(pd.DataFrame(curves),pd.DataFrame(stats).T,pd.concat(logs))
+ if 'advanced_result' in st.session_state:
+  c,m,t=st.session_state['advanced_result']; st.line_chart(c); st.dataframe(m); st.download_button('下載策略交易紀錄',t.to_csv(index=False).encode('utf-8-sig'),'advanced_trades.csv'); st.caption('顯示上次執行結果；變更設定後請重新執行。規則為研究假設，並非已證實有效。')
+
+if page=='目標達成模擬':
+ st.header('人生目標達成模擬')
+ goal=st.selectbox('目標',['退休','買房','留學','其他']); target=st.number_input('目標金額（NT$）',min_value=1,value=1000000); years=st.slider('期限（年）',1,30,10); monthly=st.number_input('每月投入（NT$）',min_value=0,value=5000)
+ if st.button('模擬目標達成機率',type='primary'):
+  r=p.pct_change().dropna(); mu,cov,prior,view,post=estimate(p.iloc[-757:]); w=weights(post,cov,10-8*min(profile['br'],profile['cap'])/100)*profile['stock']; daily=r.values@w; monthly_r=pd.Series(daily,index=r.index).resample('MS').apply(lambda x:(1+x).prod()-1).values
+  rng=np.random.default_rng(42); draws=rng.choice(monthly_r,size=(3000,years*12)); v=np.full(3000,float(profile['capital'])); paths=[np.quantile(v,[.1,.5,.9])]
+  for i in range(years*12):
+   v=v*(1+draws[:,i])+monthly; paths.append(np.quantile(v,[.1,.5,.9]))
+  st.metric('模擬達標比例',f'{(v>=target).mean():.1%}'); st.line_chart(pd.DataFrame(paths,columns=['第10百分位','中位數','第90百分位']).assign(目標=target)); st.caption('固定權重、歷史月報酬獨立重抽樣3000次；現金報酬0，未計稅費、通膨與未來市場結構變化。模擬比例不是實際成功機率。')

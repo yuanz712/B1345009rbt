@@ -12,14 +12,21 @@ def estimate(p,confidence=.5):
  r=p.pct_change().dropna(); mu=r.mean().values*252; cov=r.cov().values*252+np.eye(p.shape[1])*1e-8; prior=2.5*cov@np.ones(len(mu))/len(mu); momentum=(p.iloc[-1]/p.iloc[-127]-1).values*2-.01; view=prior+0.15*np.tanh((momentum-prior)/0.30); post=prior if np.all(np.asarray(confidence)==0) else prior+cov@np.linalg.solve(cov+np.diag(np.diag(cov))*((1-np.asarray(confidence))/np.maximum(np.asarray(confidence),1e-8)),view-prior)
  return mu,cov,prior,view,post
 
-def simulate(p,start,end,capital,fee,stock,delta,model='BL',frequency='Monthly',confidence=.5):
+def simulate(p,start,end,capital,fee,stock,delta,model='BL',frequency='Monthly',confidence=.5,behavior=None,adaptive=False,emotion=False):
  cash=float(capital); units=np.zeros(p.shape[1]); rows=[]; trades=[]; targets=[]; last=None
  for i in range(253,len(p)):
   d=p.index[i]
   if d<pd.Timestamp(start) or d>pd.Timestamp(end):continue
   price=p.iloc[i].values; key=(d.year,d.month if frequency=='Monthly' else (d.month-1)//3) if frequency!='Hold' else 0
-  if key!=last:
-   mu,cov,prior,view,post=estimate(p.iloc[max(0,i-757):i],confidence); w=(np.ones(len(mu))/len(mu) if model=='Equal' else weights(post if model=='BL' else mu,cov,delta))*stock
+  hist=p.iloc[max(0,i-757):i]; market=hist.pct_change().dropna().mean(axis=1); recent=market.iloc[-20:]; vol=recent.std()*np.sqrt(252); trend=(1+recent).prod()-1
+  regime=0.65 if adaptive and vol>0.25 else 1.0
+  mood=(0.25 if trend < -0.08 else 1.0) if emotion else 1.0
+  trade_key=(key,mood)
+  if trade_key!=last:
+   conf=confidence if behavior is None else confidence*(1-0.5*max(behavior[1],behavior[2])/100)
+   mu,cov,prior,view,post=estimate(hist,conf); cap=1 if behavior is None else max(1/len(mu),1-0.65*behavior[2]/100)
+   exposure=stock*regime*mood
+   w=(np.ones(len(mu))/len(mu) if model=='Equal' else weights(post if model=='BL' else mu,cov,delta/regime,cap))*exposure
    value=cash+units@price; lo,hi=0,value
    for _ in range(60):
     mid=(lo+hi)/2
@@ -31,7 +38,7 @@ def simulate(p,start,end,capital,fee,stock,delta,model='BL',frequency='Monthly',
     if abs(q)<1e-10:continue
     amount=q*price[j]; cost=abs(amount)*fee; cash-=amount+cost; units[j]+=q
     trades.append([d,p.index[i-1],p.columns[j],q,price[j],cost,cash])
-   targets.append([d,*w,1-stock]); last=key
+   targets.append([d,*w,1-w.sum()]); last=trade_key
   rows.append([d,cash+units@price,cash])
  if not rows:raise ValueError('期間沒有可用資料')
  return pd.DataFrame(rows,columns=['date','value','cash']).set_index('date'),pd.DataFrame(trades,columns=['date','signal','asset','units','price','fee','cash_after']),pd.DataFrame(targets,columns=['date',*p.columns,'Cash'])
