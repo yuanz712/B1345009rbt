@@ -92,6 +92,10 @@ def render(page,profile,demos,rules):
   if st.button('儲存全站投資偏好',type='primary',disabled=not chosen):
    settings.update(tickers=chosen,goal=goal,limit=limit);st.session_state.pop('asset_prices',None);st.success('已儲存，全站分析共用此設定。')
  st.caption(f"已儲存商品 {len(settings['tickers'])} 種＋現金｜{settings['goal']}｜單一商品上限 {settings['limit']:.0%}")
+ if page=='互動投資儀表板':
+  p=st.session_state.get('asset_prices')
+  if st.session_state.get('history_request')!=tuple(settings['tickers']):p=None
+  dashboard(p,profile,settings);return
  mode=st.radio('歷史資料範圍',['完整所選商品（共同交易日）','2015年起長期研究（僅早期已上市商品）'],key='history_mode_'+page+'_'+str(st.session_state.get('long_history',False)),index=int(st.session_state.get('long_history',False)))
  long_history=mode.startswith('2015')
  if st.button('載入／更新真實歷史價格',key='fetch_'+page):
@@ -191,6 +195,7 @@ def render(page,profile,demos,rules):
   if page in ['回測與交易','進階策略研究','投資人情境分析'] and key not in st.session_state:st.info('按下執行回測後，將顯示資產淨值、歷史回撤、績效及再平衡權重。')
  st.caption('研究用途：共同收盤日近似、調整價模擬單位、未計換匯價差及海外稅負；固定候選池存在存活者偏誤。')
 
+@st.fragment
 def dashboard(p,profile,settings):
  st.subheader('即時配置與風險情境')
  st.caption('滑桿即時更新；此頁是情境試算，不執行歷史最佳化，不改寫正式問卷。')
@@ -210,17 +215,23 @@ def dashboard(p,profile,settings):
  cols=st.columns(3);cols[0].metric('情境損益',f'NT$ {capital*change:,.0f}',f'{change:.1%}');cols[1].metric('情境後資產',f'NT$ {capital*(1+change):,.0f}');cols[2].metric('現金比例',f'{cash:.1%}')
  if e>profile['stock']:st.warning('目前試算股票比例高於正式問卷上限；此設定僅供情境比較。')
  left,right=st.columns(2)
- with left:st.plotly_chart(px.pie(names=labels,values=weights,hole=.55,title='情境資產配置'),use_container_width=True)
- with right:st.plotly_chart(px.bar(x=labels,y=capital*weights*np.array([shock,bs,gs,0])/100,title='各類資產情境損益',labels={'x':'類別','y':'NT$'}),use_container_width=True)
+ with left:
+  st.markdown('**情境資產配置**')
+  for label,w in zip(labels,weights):
+   st.write(f'{label}：{w:.1%}');st.progress(float(np.clip(w,0,1)))
+ with right:
+  st.markdown('**各類資產情境損益（NT$）**')
+  st.bar_chart(pd.Series(capital*weights*np.array([shock,bs,gs,0])/100,index=labels,name='損益'))
  explain('調整比例及市場漲跌，觀察資產金額變化。',f'假設情境總損益 {change:.1%}，股票曝險 {e:.0%}。','比較不同跌幅下的損失是否超出可承受金額。')
  monthly=st.number_input('每月投入（NT$）',0,value=5000,key='dash_monthly'); target=st.number_input('目標金額（NT$）',1,value=1000000,key='dash_target'); rate=st.slider('假設年報酬率 (%)',-10,20,4,key='dash_rate')/100
  v=float(capital); path=[v]; rm=(1+rate)**(1/12)-1
  for _ in range(years*12):v=v*(1+rm)+monthly;path.append(v)
- st.plotly_chart(px.line(pd.DataFrame({'年數':np.arange(len(path))/12,'情境資產':path,'目標':target}),x='年數',y=['情境資產','目標'],title='財務目標情境'),use_container_width=True)
+ st.markdown('**財務目標情境**')
+ st.line_chart(pd.DataFrame({'情境資產':path,'目標':target},index=pd.Index(np.arange(len(path))/12,name='年數')))
  explain('固定假設報酬及每月投入的複利試算。',f'期末 NT$ {v:,.0f}，與目標差額 NT$ {v-target:,.0f}。','可比較投入金額及期限；固定報酬不是預測。')
- if p is not None:
+ if p is not None and st.checkbox('顯示歷史固定權重分析（選用）',key='dash_history'):
   pools=[[t for t in p if t in EQUITY],[t for t in p if t in GROUPS['債券 ETF']],[t for t in p if t in GROUPS['黃金及商品 ETF']]]
   if any(w>1e-9 and not pool for w,pool in zip(weights,pools)):st.info('所選商品缺少部分資產類別，無法計算此配置的歷史風險。');return
   r=p.pct_change().dropna(); rr=sum((r[pool].mean(axis=1)*w for pool,w in zip(pools,weights) if pool),start=pd.Series(0.,index=r.index)); nav=(1+rr).cumprod(); vol=rr.std()*np.sqrt(252); sharpe=(rr.mean()*252-.01)/vol if vol>0 else np.nan
   st.metric('歷史情境年化波動',f'{vol:.1%}');st.metric('歷史情境 Sharpe',f'{sharpe:.2f}');history_line(nav.to_frame('固定權重情境'),'歷史固定權重情境');st.caption('使用已載入的真實價格、類別內等權、每日固定權重、現金零報酬、未計成本；非正式 BL/MVO 回測。')
- else:st.info('尚未載入真實價格；以上僅為使用者設定的數學情境。載入後可查看歷史固定權重情境。')
+ elif p is None:st.info('以上為數學情境。若要查看歷史分析，請先至多資產投資偏好載入真實價格。')
