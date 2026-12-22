@@ -188,18 +188,55 @@ if page in ['首頁','問卷與確認'] and 'profile' in st.session_state and no
  st.metric('風險類型',cfg['types'][min(4,max(0,(int(profile['br'])-1)//20))][0]); st.metric('風險意願',profile['br']); st.metric('財務承受能力',profile['cap']); labels=['風險意願','財務能力','損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度']; vals=[profile['br'],profile['cap'],*profile['bias']]; st.plotly_chart(go.Figure(go.Scatterpolar(r=vals+[vals[0]],theta=labels+[labels[0]],fill='toself')).update_layout(polar=dict(radialaxis=dict(range=[0,100])))); st.download_button('下載問卷紀錄',json.dumps(profile,ensure_ascii=False),'profile.json'); from integrated import profile_explain; profile_explain(profile)
 if page=='財務健檢':
  st.metric('股票配置上限（研究規則）',f"{profile['stock']:.0%}"); target=st.number_input('目標金額',1,value=200000); years=st.number_input('年數',1,50,5); st.metric('所需年複合報酬（無追加投入）',f"{(target/profile['capital'])**(1/years)-1:.2%}");st.caption('此為達標所需報酬，不是預測；若要求過高，可延長期限或調整目標。')
+def explain(what, result, next_step, technical=''):
+    with st.container(border=True):
+        st.markdown('**圖表解讀**')
+        st.write(what)
+        st.markdown('**你的結果**')
+        st.write(result)
+        st.markdown('**可考慮的下一步**')
+        st.write(next_step)
+        if st.session_state.get('reading_mode')=='專業模式' and technical:
+            st.caption(technical)
+
+def dashboard(p,profile,settings):
+ st.subheader('即時配置與風險情境')
+ st.caption('滑桿即時更新；此頁是情境試算，不執行歷史最佳化，不改寫正式問卷。')
+ c1,c2=st.columns(2)
+ with c1:
+  capital=st.number_input('本金（NT$）',1,value=int(profile['capital']),key='dash_capital')
+  equity=st.slider('股票型資產比例 (%)',0,100,int(profile['stock']*100),key='dash_equity')
+  bond=st.slider('剩餘資金中的債券比例 (%)',0,100,60,key='dash_bond')
+  gold=st.slider('剩餘非債券資金中的商品比例 (%)',0,100,25,key='dash_gold')
+ with c2:
+  shock=st.slider('股票情境漲跌 (%)',-60,40,-20,key='dash_shock')
+  bs=st.slider('債券情境漲跌 (%)',-30,30,-5,key='dash_bs')
+  gs=st.slider('商品情境漲跌 (%)',-40,40,5,key='dash_gs')
+  years=st.slider('目標年數',1,30,10,key='dash_years')
+ e=equity/100;b=(1-e)*bond/100;g=(1-e-b)*gold/100;cash=1-e-b-g
+ weights=np.array([e,b,g,cash]); labels=['股票型','債券','黃金及商品','現金']; change=weights@np.array([shock,bs,gs,0])/100
+ cols=st.columns(3);cols[0].metric('情境損益',f'NT$ {capital*change:,.0f}',f'{change:.1%}');cols[1].metric('情境後資產',f'NT$ {capital*(1+change):,.0f}');cols[2].metric('現金比例',f'{cash:.1%}')
+ if e>profile['stock']:st.warning('目前試算股票比例高於正式問卷上限；此設定僅供情境比較。')
+ left,right=st.columns(2)
+ with left:
+  st.markdown('**情境資產配置**')
+  for label,w in zip(labels,weights):
+   st.write(f'{label}：{w:.1%}');st.progress(float(np.clip(w,0,1)))
+ with right:
+  st.markdown('**各類資產情境損益（NT$）**')
+  st.bar_chart(pd.Series(capital*weights*np.array([shock,bs,gs,0])/100,index=labels,name='損益'))
+ explain('調整比例及市場漲跌，觀察資產金額變化。',f'假設情境總損益 {change:.1%}，股票曝險 {e:.0%}。','比較不同跌幅下的損失是否超出可承受金額。')
+ monthly=st.number_input('每月投入（NT$）',0,value=5000,key='dash_monthly'); target=st.number_input('目標金額（NT$）',1,value=1000000,key='dash_target'); rate=st.slider('假設年報酬率 (%)',-10,20,4,key='dash_rate')/100
+ v=float(capital); path=[v]; rm=(1+rate)**(1/12)-1
+ for _ in range(years*12):v=v*(1+rm)+monthly;path.append(v)
+ st.markdown('**財務目標情境**')
+ st.line_chart(pd.DataFrame({'情境資產':path,'目標':target},index=pd.Index(np.arange(len(path))/12,name='年數')))
+ explain('固定假設報酬及每月投入的複利試算。',f'期末 NT$ {v:,.0f}，與目標差額 NT$ {v-target:,.0f}。','可比較投入金額及期限；固定報酬不是預測。')
+ st.caption('此頁獨立情境試算；真實歷史績效請使用回測與交易頁。')
+
 if page=='互動投資儀表板':
- from integrated import dashboard
- settings=st.session_state.get('asset_settings',{})
- prices=st.session_state.get('asset_prices')
- if st.session_state.get('history_request')!=tuple(settings.get('tickers',[])): prices=None
- try:
-  dashboard(prices,profile,settings)
- except Exception as exc:
-  st.error('儀表板執行失敗，請提供下方錯誤資訊。')
-  st.exception(exc)
-else:
- pass
+ dashboard(None,profile,{})
+ st.stop()
 from integrated import render, ANALYSIS_PAGES, explain, profile_explain, performance_explain
 if page in ANALYSIS_PAGES and page!='互動投資儀表板':
  if page in ['多資產投資偏好','互動投資儀表板'] or not st.sidebar.checkbox('原五股研究對照模式',value=False,key='legacy_mode'):
