@@ -70,11 +70,38 @@ DEMOS.update({
  '穩定收益型':(40,65,.40,2000000,[55,25,25,30],'重視定期現金流與資產穩定性。'),
  '機會導向型':(85,70,.70,600000,[35,55,65,50],'重視潛在成長機會，仍須遵守財務風險限制。')})
 PERSONA_EN=dict(zip(DEMOS,['Retirement Planning','Balanced Investor','Growth-Oriented','Momentum-Oriented','Liquidity-Focused','Goal-Based Investor','Wealth Preservation','Financial Independence','Aggressive Growth','Capital Preservation','Income-Oriented','Opportunity-Seeking']))
+PERSONA_RULES={
+ '退休資產管理型':('退休收入與資產延續','風險意願 ≤40、財務能力 20–60；另須有退休收入需求'),
+ '均衡配置型':('兼顧資產成長與波動控制','風險意願與財務能力均為 40–70'),
+ '長期成長型':('長期資本增值','風險意願 ≥80、財務能力 ≥80；另須有長期投資期限'),
+ '趨勢策略型':('重視市場趨勢與參與機會','群體資訊敏感度 ≥70；另須確認趨勢策略偏好'),
+ '流動性優先型':('保留資金調度彈性','財務能力 ≤40；另須有流動性需求'),
+ '目標導向型':('為特定期限的財務目標準備資金','財務能力 ≤40（本示例）；另須確認目標與期限'),
+ '高資產保全型':('財富保全與分散風險','風險意願 ≤40、財務能力 ≥80；另須確認資產保全需求'),
+ '財務自主規劃型':('累積財務自主所需資產','風險意願 ≥80、財務能力 ≥80；另須確認財務自主目標'),
+ '積極成長型':('高股票曝險研究情境','風險意願 ≥90、財務能力 ≥90'),
+ '資本保全型':('優先保護本金','風險意願 ≤20'),
+ '穩定收益型':('重視現金流與資產穩定','風險意願 21–60、財務能力 ≥50；另須確認收益需求'),
+ '機會導向型':('尋求成長機會並遵守財務限制','風險意願 ≥80、財務能力 ≥60；另須確認策略偏好')}
+def persona_definition(name):
+ br,cap,stock,capital,bias,story=DEMOS[name]
+ goal,rule=PERSONA_RULES[name]
+ with st.expander('類型定義與量化依據',expanded=True):
+  st.write('**核心需求：** '+goal)
+  st.write('**情境參考條件：** '+rule)
+  st.write(f'**本情境設定：** 風險意願 {br}/100、財務能力 {cap}/100。')
+  st.write(f'**股票曝險上限：** min({br}, {cap}) ÷ 100 = {stock:.0%}；取兩者較低值，以免超出承受能力。')
+  st.dataframe(pd.DataFrame({'行為指標':['損失趨避','群體資訊敏感度','信心校準需求','情緒影響敏感度'],'示範分數（0–100）':bias}),hide_index=True,use_container_width=True)
+  st.caption('行為分數越高表示該特徵在示範設定中越明顯，不是臨床評估。參考條件為自行設計的非互斥情境，並非正式自動分類門檻。')
 def demo_picker():
  st.subheader('投資人情境分析｜Investor Persona Analysis')
  name=st.selectbox('選擇示範投資人',list(DEMOS),key='demo_choice_'+page)
  br,cap,stock,capital,bias,story=DEMOS[name]
  st.caption(PERSONA_EN[name]); st.write(story)
+ persona_definition(name)
+ with st.expander("查看全部12種情境分類依據"):
+  st.dataframe(pd.DataFrame([{"投資人情境":n,"核心需求":PERSONA_RULES[n][0],"參考條件":PERSONA_RULES[n][1],"風險意願":v[0],"財務能力":v[1],"股票上限":f"{v[2]:.0%}"} for n,v in DEMOS.items()]),hide_index=True,use_container_width=True)
+  st.caption("正式問卷另依風險意願每20分分級；財務能力與資金期限限制另行決定股票上限。情境可重疊，不會自動貼標籤。")
  st.caption('情境分類反映財務需求與策略偏好，不代表人格判斷；行為指標為獨立研究假設。')
  c1,c2,c3=st.columns(3);c1.metric('風險意願',br);c2.metric('財務能力',cap);c3.metric('股票配置上限',f'{stock:.0%}')
  st.caption(f'示範本金 NT$ {capital:,} ｜ 股票同步下跌30%時，假設現金不變，損失 NT$ {capital*stock*.3:,.0f}')
