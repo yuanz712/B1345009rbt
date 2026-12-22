@@ -55,6 +55,9 @@ h1,h2,h3{color:#123e50!important}
 @media(max-width:850px){.ic-brand{padding:20px}.ic-brand h1{font-size:1.65rem}[data-testid=stMetric]{padding:12px}}
 .ic-brand{background:linear-gradient(115deg,#123e50,#147d79);padding:26px 30px;border-radius:16px;color:white;margin-bottom:24px}
 .ic-brand h1{color:white!important;margin:0;font-size:2rem}.ic-brand p{color:#d9f0ef;margin:8px 0 0}
+[data-testid=stSidebar] [data-testid=stHorizontalBlock] {gap:.35rem}
+[data-testid=stSidebar] [data-testid=stHorizontalBlock] button {justify-content:center;text-align:center;padding:8px 4px;white-space:nowrap;font-size:.85rem}
+[data-testid=stRadio] label:has(input:checked)>div:first-child {background:#147d79!important;border-color:#147d79!important}
 </style><div class="ic-brand"><h1>綠果｜Investor Compass</h1><p>歷史模擬，非實際下單</p></div>""",unsafe_allow_html=True)
 PAGES=['首頁','問卷與確認','財務健檢','市場展望','投資組合','BL 實驗室','回測與交易','投資人情境分析','行為教練','進階策略研究','目標達成模擬','多資產投資偏好','互動投資儀表板']
 def open_survey():
@@ -72,8 +75,18 @@ with st.sidebar:
  for destination in PAGES:
   st.button(destination,key='nav_'+destination,type='primary' if st.session_state.navigation==destination else 'secondary',use_container_width=True,on_click=navigate,args=(destination,))
 page=st.session_state.navigation
-st.sidebar.radio("閱讀模式",["新手模式","專業模式"],key="reading_mode")
-size=st.sidebar.select_slider('字級',['標準','大字','特大'],value='標準'); st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
+def sidebar_choice(label, options, state_key):
+ if st.session_state.get(state_key) not in options: st.session_state[state_key]=options[0]
+ st.sidebar.markdown(f'**{label}**')
+ def choose(value): st.session_state[state_key]=value
+ cols=st.sidebar.columns(len(options))
+ for col, option in zip(cols,options):
+  col.button(option,key=f'choice_{state_key}_{option}',type='primary' if st.session_state[state_key]==option else 'secondary',use_container_width=True,on_click=choose,args=(option,))
+ return st.session_state[state_key]
+sidebar_choice('閱讀模式',['新手模式','專業模式'],'reading_mode')
+size=sidebar_choice('字級',['標準','大字','特大'],'font_size_choice')
+st.markdown(f'<style>html,body,[class*=stMarkdown]{{font-size:{[16,19,22][["標準","大字","特大"].index(size)]}px}}</style>',unsafe_allow_html=True)
+
 DEMOS={
  '退休資產管理型':(25,40,.25,3000000,[85,20,15,45],'退休後重視資產保存，避免生活費受市場波動影響。'),
  '均衡配置型':(60,55,.55,500000,[45,35,35,30],'收入穩定，長期累積財富。'),
